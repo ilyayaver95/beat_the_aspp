@@ -120,10 +120,10 @@
         ▼               ▼                                 ▼
 ┌──────────────┐ ┌───────────────────┐ ┌───────────────────────────┐
 │  favorites   │ │  trades           │ │  baseline_meta            │
-│  (per user)  │ │  (Portfolio       │ │  baseline_positions       │
-│              │ │   Tracker page)   │ │  baseline_trades          │
+│  (per user)  │ │  (legacy —        │ │  baseline_positions       │
+│              │ │   no page)        │ │  baseline_trades          │
 │              │ │                   │ │  baseline_transfers       │
-│              │ │                   │ │  (Portfolio Baseline page)│
+│              │ │                   │ │  (Portfolio page)         │
 └──────────────┘ └───────────────────┘ └───────────────────────────┘
                           ▲
                           │ db.py — single SQLAlchemy engine
@@ -172,8 +172,7 @@
 | File | Status | Description |
 |------|--------|-------------|
 | `app.py` | ✅ Complete | Streamlit Analyzer page with BYO-API-key + Telegram setup |
-| `pages/2_Portfolio_Tracker.py` | ✅ Complete | Trade ledger with realized + unrealized P&L |
-| `pages/3_Portfolio_Baseline.py` | ✅ Complete | Baseline-then-forward trades + cash transfers |
+| `pages/1_Portfolio.py` | ✅ Complete | Baseline-then-forward trades + cash transfers |
 | `auth.py` | ✅ Complete | Login gate: password (bcrypt) + Google OAuth via `st.login` |
 | `auth_db.py` | ✅ Complete | `users`, `favorites`, per-user Telegram credentials |
 | `db.py` | ✅ Complete | Single engine — Postgres via `DATABASE_URL`, SQLite locally |

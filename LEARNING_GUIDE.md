@@ -406,7 +406,7 @@ The `upsert_google_user()` helper deserves a quick read. It:
 
 **Per-user Telegram credentials live on the user row** (`telegram_bot_token`, `telegram_chat_id`). When the scanner sends an alert it passes those to `alerts.telegram.send_alert` — env-var creds become the CLI fallback only.
 
-### `portfolio_db.py` + `pages/2_Portfolio_Tracker.py` — Trade ledger
+### `portfolio_db.py` — Trade ledger (legacy; its page has been removed)
 
 Add a `trades` table; **every row has a `user_id`**. The CRUD functions (`add_trade`, `update_trade`, `delete_trade`, `get_all_trades`, …) **all take `user_id` and AND it into the WHERE clause**. This is the single most important security pattern in the multi-user layer:
 
@@ -414,7 +414,7 @@ Add a `trades` table; **every row has a `user_id`**. The CRUD functions (`add_tr
 
 The pure-Python P&L math (`compute_position`, `enrich_with_price`) doesn't touch the DB at all — it's a function of a `list[dict]`. That makes it trivially testable and means the same code drives both the ticker drill-down and the portfolio summary.
 
-### `portfolio_baseline_db.py` + `pages/3_Portfolio_Baseline.py` — Baseline-then-forward
+### `portfolio_baseline_db.py` + `pages/1_Portfolio.py` — Baseline-then-forward
 
 A second portfolio model for the realistic case: *"I don't have my full trade history; I just know what I hold today."* You enter a baseline (one row per ticker with current value $ and total return %), plus free cash and an as-of date. From there you log forward BUY/SELL trades and cash transfers. The dashboard rolls baseline + trades + live prices into value, unrealized P&L, realized P&L, and total return %.
 

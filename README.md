@@ -58,9 +58,9 @@ It is intentionally built to demonstrate the engineering disciplines that matter
                 ┌────────────────────────────────────┐
                 │  Persistence (per user, SQL)       │
                 │  · users / favorites / telegram    │
-                │  · trades (Portfolio Tracker)      │
+                │  · trades (legacy, no page)        │
                 │  · baseline + transfers + trades   │
-                │    (Portfolio Baseline)            │
+                │    (Portfolio page)                │
                 │  + JSON snapshot for Scanner       │
                 └────────────────────────────────────┘
                                  │
@@ -91,8 +91,8 @@ Each agent owns its own data pipeline → deterministic feature extraction → L
 | `report_generator.py` | Renders a self-contained HTML report with a Plotly candlestick chart, scored tables, and embedded news quotes. | The output is a deliverable a portfolio manager could actually read. |
 | `auth.py` + `auth_db.py` | Streamlit login gate. Username/password (bcrypt) **or** Google OAuth via `st.login()`. Per-user favorites and Telegram credentials live on the user row. | Real multi-user app: every downstream feature is scoped by `user_id`. |
 | `db.py` | Single SQLAlchemy engine for the whole app. Uses Postgres when `DATABASE_URL` is set (Streamlit Cloud / Neon / Supabase / Render), falls back to `data/local.db` SQLite locally. Normalises legacy `postgres://` URLs. | One code path, two dialects — no `if cloud:` branches in app code. |
-| `portfolio_db.py` + `pages/2_Portfolio_Tracker.py` | Trade ledger with realized + unrealized P&L. Every row scoped by `user_id`. | Multi-tenant data done right: shared DB, hard-scoped queries. |
-| `portfolio_baseline_db.py` + `pages/3_Portfolio_Baseline.py` | Snapshot the current portfolio state as a baseline, then track forward BUY/SELL trades and cash transfers against it. | The "I don't have my full trade history" workflow — value+return baselines that roll forward cleanly. |
+| `portfolio_db.py` | Legacy trade ledger with realized + unrealized P&L. Its page was removed; the `trades` table is retained but unused by the UI. | Multi-tenant data done right: shared DB, hard-scoped queries. |
+| `portfolio_baseline_db.py` + `pages/1_Portfolio.py` | Snapshot the current portfolio state as a baseline, then track forward BUY/SELL trades and cash transfers against it. | The "I don't have my full trade history" workflow — value+return baselines that roll forward cleanly. |
 | `migrate_to_db.py` | One-shot, idempotent migration from the old per-file SQLite layout to the unified DB. | Real-world data migrations: schema-aware, dry-run-able. |
 | `app.py` + `pages/` | Streamlit dashboard: auth, ticker input, favorites with per-favorite scanning toggle, cached past analyses, BYO-API-key sidebar, Telegram setup. | Full UX layer on top of the agent pipeline. |
 | `scanner.py` + `alerts/` | Re-analyzes favorited tickers during US market hours and pushes Telegram / WhatsApp alerts when price hits the buy/sell zone defined by the latest report's support/resistance. Per-user creds resolved via the DB. | Closes the loop from analysis → action. Useful, not just a demo. |
@@ -146,7 +146,7 @@ cp .env.example .env
 python main.py --ticker NVDA
 python main.py --ticker MSFT --period 6mo --llm ollama --ollama-model llama3.2
 
-# 3b. Web UI (Streamlit, multi-page: Analyzer / Portfolio Tracker / Portfolio Baseline)
+# 3b. Web UI (Streamlit, multi-page: Analyzer / Portfolio)
 streamlit run app.py
 # - log in with username+password, or Google if [auth] is configured in
 #   .streamlit/secrets.toml

@@ -1,7 +1,10 @@
 """
 portfolio_db.py
 ===============
-Trade ledger for the Portfolio Tracker page.
+Trade ledger for the former Portfolio Tracker page, which was removed —
+pages/1_Portfolio.py uses portfolio_baseline_db instead. The `trades` table
+and this module are kept so existing rows stay intact and migrate_to_db.py
+keeps working, but nothing in the UI reads or writes them any more.
 
 Multi-tenant: every row is scoped by user_id, so a single shared database
 (Postgres on Cloud, SQLite locally) holds all users' trades safely.

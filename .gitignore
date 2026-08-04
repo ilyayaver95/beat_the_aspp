@@ -47,7 +47,10 @@ data/portfolio_baseline.json
 # ── Per-user database files (private — never upload) ──────────────
 data/*.db
 data/*.db-*
+data/*.db.*
 data/*.sqlite
 data/*.sqlite-*
 data/comparison_cache/
 data/favorites.json
+data/alert_state.json
+data/dev_emails/

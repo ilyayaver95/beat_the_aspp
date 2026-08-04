@@ -1,7 +1,9 @@
 """
-pages/3_Portfolio_Baseline.py
-=============================
-Portfolio Baseline tracker — a sibling of the Portfolio Tracker page.
+pages/1_Portfolio.py
+====================
+Portfolio — the single portfolio page, built on the baseline-then-forward
+model (formerly "Portfolio Baseline"; the separate Portfolio Tracker page
+was removed).
 
 Multi-tenant: every row is scoped by user_id, persisted in the shared
 external DB (Postgres on Cloud, SQLite locally).
@@ -38,8 +40,8 @@ from trade_chart import build_trade_picture
 
 # ── Page config ────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="Portfolio Baseline",
-    page_icon="🧭",
+    page_title="Portfolio",
+    page_icon="💼",
     layout="wide",
 )
 
@@ -337,8 +339,8 @@ def _dashboard(user_id: int) -> None:
 
     styled = (
         df.style
-        .applymap(_color_pnl,
-                  subset=["Unrealized P&L", "Realized P&L", "Total P&L", "P&L %"])
+        .map(_color_pnl,
+             subset=["Unrealized P&L", "Realized P&L", "Total P&L", "P&L %"])
         .format({
             "Baseline Qty":   "{:.4g}",
             "Baseline Avg":   "${:,.2f}",
@@ -366,7 +368,7 @@ def _dashboard(user_id: int) -> None:
 # ── Page layout ───────────────────────────────────────────════════
 # ══════════════════════════════════════════════════════════════════
 
-st.title("🧭 Portfolio Baseline")
+st.title("💼 Portfolio")
 st.caption(
     "Snapshot your starting portfolio, then track every BUY / SELL "
     "from that point onward."
