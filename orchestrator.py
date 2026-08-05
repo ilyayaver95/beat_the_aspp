@@ -53,6 +53,7 @@ def run_analysis(
     parallel_agents: bool | None = None,
     progress_callback=None,
     open_browser: bool = True,
+    api_key: str | None = None,
 ) -> FinalReport:
     """
     Main orchestration function. Runs all 3 agents in parallel,
@@ -72,7 +73,7 @@ def run_analysis(
     Returns:
         FinalReport — the complete analyst verdict
     """
-    client = create_llm_client(llm_provider, llm_model)
+    client = create_llm_client(llm_provider, llm_model, api_key=api_key)
 
     # Register progress callback for this thread so llm_client retries surface live.
     if progress_callback is not None:
@@ -167,26 +168,60 @@ def run_analysis(
         stream=stream_output,
     )
 
-    # ── STEP 3: Save structured analysis for scanner ────────────────
+    # ── STEP 3: Render the report, then save it with the analysis ────
+    #
+    # Built before saving so the stored row carries the same markup a
+    # local run writes to reports/. Failure here must not lose the
+    # analysis itself, so it degrades to storing no HTML.
+    report_html = None
+    try:
+        from report_generator import build_html_report
+
+        report_html = build_html_report(
+            ticker=ticker,
+            tech_report=tech_report,
+            fund_report=fund_report,
+            sent_report=sent_report,
+            final_report=final_report,
+            market_data=market_data,
+            news_articles=news_articles,
+            model_name=client.get_model_name(),
+        )
+    except Exception as e:
+        print(f"\n  HTML report not rendered ({type(e).__name__}: {e})")
+
     from analysis_store import save_analysis
-    json_path = save_analysis(ticker, tech_report, fund_report, sent_report, final_report)
+    json_path = save_analysis(
+        ticker, tech_report, fund_report, sent_report, final_report,
+        report_html=report_html,
+    )
     print(f"\n  Analysis JSON saved: {json_path}")
 
-    # ── STEP 4: Generate HTML report ──────────────────────────────────
-    from report_generator import generate_html_report
-    html_path = generate_html_report(
-        ticker=ticker,
-        tech_report=tech_report,
-        fund_report=fund_report,
-        sent_report=sent_report,
-        final_report=final_report,
-        market_data=market_data,
-        news_articles=news_articles,
-        model_name=client.get_model_name(),
-        open_browser=open_browser,
-    )
-    if html_path:
-        print(f"\n  HTML report saved: {html_path}")
+    # ── STEP 4: Generate HTML report (optional) ───────────────────────
+    #
+    # The real output is the structured reports saved above; the HTML is
+    # a local convenience. It is skipped entirely in a Vercel function,
+    # where report_generator's plotly import is not installed (63 MB the
+    # API bundle does not need) and the filesystem is read-only anyway.
+    # Neither is a reason to fail an analysis that already succeeded.
+    if report_html:
+        try:
+            import os as _os
+            import webbrowser as _wb
+
+            _os.makedirs("reports", exist_ok=True)
+            _path = f"reports/{ticker}_{__import__('datetime').datetime.now():%Y-%m-%d}.html"
+            with open(_path, "w", encoding="utf-8") as f:
+                f.write(report_html)
+            _abs = _os.path.abspath(_path)
+            if open_browser:
+                _wb.open(f"file://{_abs}")
+            print(f"\n  HTML report saved: {_abs}")
+        except OSError:
+            # Read-only filesystem (a Vercel function). The report is
+            # already stored in the database, which is what the web app
+            # serves, so there is nothing to recover from here.
+            print("\n  HTML report kept in the database (read-only filesystem).")
 
     return final_report
 

@@ -43,7 +43,7 @@ from plotly.subplots import make_subplots
 from models.report import TechnicalReport, FundamentalReport, SentimentReport, FinalReport
 
 
-def generate_html_report(
+def build_html_report(
     ticker: str,
     tech_report: TechnicalReport,
     fund_report: FundamentalReport,
@@ -52,29 +52,19 @@ def generate_html_report(
     market_data: dict | None,
     news_articles: list | None,
     model_name: str = "claude-opus-4-6",
-    open_browser: bool = True,
 ) -> str:
     """
-    Generate a complete HTML report and save it to disk.
+    Build the complete HTML report and RETURN it as a string.
 
-    Args:
-        ticker:        Stock symbol
-        tech_report:   Technical Analysis output
-        fund_report:   Fundamental Analysis output
-        sent_report:   Sentiment Analysis output
-        final_report:  Synthesized final verdict
-        market_data:   Raw OHLCV data dict (from tools/market_data.py)
-        news_articles: List of news article dicts (from tools/news_scraper.py)
-
-    Returns:
-        Path to the saved HTML file.
+    Split out from generate_html_report so the same markup can be stored
+    in the database and served by the web app, instead of only ever
+    being written to a local file. The web and local reports are then
+    identical by construction rather than by two implementations
+    agreeing with each other.
     """
     print(f"\n  [report_generator] Building HTML report...")
 
-    # Ensure output directory exists
-    os.makedirs("reports", exist_ok=True)
     date_str = datetime.now().strftime("%Y-%m-%d")
-    filename = f"reports/{ticker}_{date_str}.html"
 
     # ── Build each section ─────────────────────────────────────────────
     chart_html = _build_chart(ticker, market_data, tech_report) if market_data else "<p>Chart data unavailable.</p>"
@@ -100,9 +90,48 @@ def generate_html_report(
         model_name=model_name,
     )
 
-    # ── Write file ─────────────────────────────────────────────────────
-    with open(filename, "w", encoding="utf-8") as f:
-        f.write(html)
+    return html
+
+
+def generate_html_report(
+    ticker: str,
+    tech_report: TechnicalReport,
+    fund_report: FundamentalReport,
+    sent_report: SentimentReport,
+    final_report: FinalReport,
+    market_data: dict | None,
+    news_articles: list | None,
+    model_name: str = "claude-opus-4-6",
+    open_browser: bool = True,
+) -> str | None:
+    """
+    Build the report and save it to reports/{TICKER}_{DATE}.html.
+
+    Returns the absolute path, or None when the filesystem is read-only
+    (a Vercel function) — the caller stores the HTML from
+    build_html_report instead.
+    """
+    date_str = datetime.now().strftime("%Y-%m-%d")
+    filename = f"reports/{ticker}_{date_str}.html"
+
+    html = build_html_report(
+        ticker=ticker,
+        tech_report=tech_report,
+        fund_report=fund_report,
+        sent_report=sent_report,
+        final_report=final_report,
+        market_data=market_data,
+        news_articles=news_articles,
+        model_name=model_name,
+    )
+
+    try:
+        os.makedirs("reports", exist_ok=True)
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write(html)
+    except OSError as e:
+        print(f"  [report_generator] Could not write the report ({e}) — skipping.")
+        return None
 
     abs_path = os.path.abspath(filename)
     if open_browser:

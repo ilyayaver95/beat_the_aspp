@@ -86,6 +86,15 @@ def init_db() -> None:
         # in-transaction check in register_user.
         pass
 
+    # Bring-your-own API keys, added after the table shipped.
+    # create_all never alters an existing table, so add them explicitly.
+    for col in ("anthropic_key", "groq_key"):
+        try:
+            with eng.begin() as conn:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} TEXT"))
+        except Exception:
+            pass  # already there
+
 
 # ── Password hashing ──────────────────────────────────────────────
 
@@ -571,3 +580,45 @@ def get_telegram_credentials(user_id: int) -> tuple[str | None, str | None]:
         if not row:
             return None, None
         return row[0], row[1]
+
+
+# ── Bring-your-own API keys ───────────────────────────────────────
+#
+# Stored per user so a run bills the caller's own quota rather than the
+# server's. Held in plain text, exactly as the Telegram bot token above
+# already is — the database is the trust boundary here, so treat access
+# to it as access to these keys.
+
+
+def get_api_keys(user_id: int) -> dict:
+    """The user's own API keys. Empty strings when unset."""
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT anthropic_key, groq_key FROM users WHERE id = :id"),
+            {"id": int(user_id)},
+        ).first()
+    if row is None:
+        return {"anthropic_key": "", "groq_key": ""}
+    return {"anthropic_key": row[0] or "", "groq_key": row[1] or ""}
+
+
+def set_api_keys(user_id: int, anthropic_key: str = "", groq_key: str = "") -> None:
+    """
+    Save (or clear) the user's own API keys.
+
+    Only light shape checks: providers change their prefixes, and
+    rejecting a valid key is worse than letting the provider reject an
+    invalid one with its own message.
+    """
+    a = (anthropic_key or "").strip()
+    g = (groq_key or "").strip()
+    if a and len(a) < 20:
+        raise ValueError("That does not look like an Anthropic API key.")
+    if g and len(g) < 20:
+        raise ValueError("That does not look like a Groq API key.")
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE users SET anthropic_key = :a, groq_key = :g WHERE id = :id"),
+            {"a": a or None, "g": g or None, "id": int(user_id)},
+        )

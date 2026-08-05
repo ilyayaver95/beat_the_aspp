@@ -659,9 +659,9 @@ class GroqLLMClient:
       mixtral-8x7b-32768        — good structured output, 32K context
     """
 
-    def __init__(self, model: str = "llama-3.3-70b-versatile"):
+    def __init__(self, model: str = "llama-3.3-70b-versatile", api_key: str | None = None):
         from groq import Groq
-        api_key = os.environ.get("GROQ_API_KEY")
+        api_key = api_key or os.environ.get("GROQ_API_KEY")
         if not api_key:
             raise ValueError(
                 "GROQ_API_KEY is not set in .env.\n"
@@ -709,10 +709,16 @@ class AnthropicLLMClient:
     is automatically recorded in cost_tracker.tracker.
     """
 
-    def __init__(self):
+    def __init__(self, api_key: str | None = None):
         import anthropic
         from cost_tracker import TrackedMessages, tracker as _tracker
-        self._client = anthropic.Anthropic()
+        # An explicit key beats the environment. Vercel runs several
+        # invocations inside one process, so mutating os.environ per
+        # request would let one user's key leak into another's run.
+        self._client = (
+            anthropic.Anthropic(api_key=api_key) if api_key
+            else anthropic.Anthropic()
+        )
         # Wrap the real messages interface with cost tracking
         self.messages = TrackedMessages(self._client.messages, _tracker)
 
@@ -737,7 +743,7 @@ def get_available_ollama_models(base_url: str = "http://localhost:11434") -> lis
         return []
 
 
-def create_llm_client(provider: str, model: str = None):
+def create_llm_client(provider: str, model: str = None, api_key: str | None = None):
     """
     Create the appropriate LLM client.
 
@@ -748,16 +754,20 @@ def create_llm_client(provider: str, model: str = None):
         model:     Override model name for Ollama or Groq
                    Ollama default: "llama3.2"
                    Groq default:   "llama-3.3-70b-versatile"
+        api_key:   Use this key instead of the environment's. Passed
+                   explicitly rather than via os.environ because several
+                   requests share one process on Vercel, and a global
+                   mutation would leak keys between users.
 
     Returns:
         A client object with .messages.parse(), .messages.stream(), .get_model_name()
     """
     if provider == "api":
-        return AnthropicLLMClient()
+        return AnthropicLLMClient(api_key=api_key)
 
     if provider == "groq":
         groq_model = model or "llama-3.3-70b-versatile"
-        return GroqLLMClient(model=groq_model)
+        return GroqLLMClient(model=groq_model, api_key=api_key)
 
     if provider == "ollama":
         ollama_model = model or "llama3.2"

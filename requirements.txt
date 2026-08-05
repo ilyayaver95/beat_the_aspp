@@ -39,6 +39,13 @@ pandas==3.0.5              # Core data manipulation (also a yfinance dependency,
                            # which is why even the portfolio API pulls it in)
 numpy==2.5.1               # Numerical operations
 
+# --- Charts (server-rendered report) ---
+plotly==6.9.0              # Candlestick chart inside the generated HTML
+                           # report. Formerly local-only, but the web app now
+                           # serves that exact report, so it must build here
+                           # too. ~63 MB; the function stays well under the
+                           # 500 MB limit.
+
 # --- Technical Analysis ---
 ta==0.11.0                 # Technical indicators (MAs, RSI, MACD — pure Python)
 

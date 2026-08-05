@@ -4,19 +4,73 @@ analysis_store.py
 Persistence layer for analysis results.
 
 Saves and loads structured analysis data (TechnicalReport + FinalReport)
-as JSON so the scanner can read support levels and buy zones later.
+so the scanner can read support levels and buy zones later.
 
-Storage: data/analyses/{TICKER}_latest.json
+Storage: the `analyses` table on the shared database (Postgres in the
+cloud, SQLite locally). It used to be data/analyses/{TICKER}_latest.json,
+which cannot work in a Vercel function — the filesystem is read-only.
+
+Rows are keyed by ticker ALONE, not by user. That preserves the previous
+behaviour and is deliberate: an analysis of AAPL is derived from public
+market data and is identical whoever asked for it, so sharing the row
+means one LLM run serves everyone instead of one per account. Favorites
+and portfolios remain user-scoped; only this cache is shared.
+
+The public functions keep their original signatures so scanner.py,
+orchestrator.py and the Streamlit app need no changes.
 """
 
+from __future__ import annotations
+
 import json
-import os
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
-from models.report import TechnicalReport, FundamentalReport, SentimentReport, FinalReport
+from sqlalchemy import Column, DateTime, Index, String, Table, Text, text
 
-ANALYSES_DIR = "data/analyses"
+from db import get_engine, metadata
+from models.report import (
+    TechnicalReport, FundamentalReport, SentimentReport, FinalReport,
+)
+
+analyses = Table(
+    "analyses", metadata,
+    Column("ticker", String(16), primary_key=True),
+    Column("analysis_date", String(19), nullable=False),  # "YYYY-MM-DD HH:MM:SS"
+    Column("payload", Text, nullable=False),              # the full JSON blob
+    # The rendered report from report_generator.build_html_report. Stored
+    # so the web app serves the SAME markup the local run produces,
+    # rather than a second implementation that drifts from it.
+    Column("report_html", Text),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("idx_analyses_updated", "updated_at"),
+)
+
+
+def init_db() -> None:
+    eng = get_engine()
+    metadata.create_all(eng, tables=[analyses])
+    # report_html was added after the table shipped, and create_all never
+    # alters an existing table.
+    try:
+        with eng.begin() as conn:
+            conn.execute(text("ALTER TABLE analyses ADD COLUMN report_html TEXT"))
+    except Exception:
+        pass  # already there
+
+
+def _ensure_table() -> None:
+    """
+    Create the table on first use.
+
+    save_analysis is called deep inside orchestrator.run_analysis, which
+    has no setup step of its own, so the table has to be guaranteed here
+    rather than by a caller remembering to do it.
+    """
+    try:
+        init_db()
+    except Exception:
+        pass
 
 
 def save_analysis(
@@ -25,14 +79,17 @@ def save_analysis(
     fund_report: FundamentalReport,
     sent_report: SentimentReport,
     final_report: FinalReport,
+    report_html: str | None = None,
 ) -> str:
     """
-    Save all agent reports as a single JSON file for later scanning.
+    Save all agent reports as one row for later scanning.
 
-    Returns:
-        Path to the saved JSON file.
+    Returns a short identifier for logging. The original returned a file
+    path; nothing parses it, only prints it.
     """
-    os.makedirs(ANALYSES_DIR, exist_ok=True)
+    _ensure_table()
+    ticker = ticker.strip().upper()
+    now = datetime.now(timezone.utc)
 
     data = {
         "ticker": ticker,
@@ -42,65 +99,91 @@ def save_analysis(
         "sentiment": sent_report.model_dump(mode="json"),
         "final": final_report.model_dump(mode="json"),
     }
+    payload = json.dumps(data, default=str)
 
-    path = os.path.join(ANALYSES_DIR, f"{ticker}_latest.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, default=str)
+    eng = get_engine()
+    sql = (
+        "INSERT INTO analyses (ticker, analysis_date, payload, report_html, updated_at) "
+        "VALUES (:t, :d, :p, :h, :now) "
+        "ON CONFLICT (ticker) DO UPDATE SET "
+        "  analysis_date = EXCLUDED.analysis_date, "
+        "  payload = EXCLUDED.payload, "
+        "  report_html = EXCLUDED.report_html, "
+        "  updated_at = EXCLUDED.updated_at"
+    )
+    with eng.begin() as conn:
+        conn.execute(text(sql), {
+            "t": ticker, "d": data["analysis_date"], "p": payload,
+            "h": report_html, "now": now,
+        })
 
-    return path
+    return f"analyses:{ticker}"
 
 
 def load_analysis(ticker: str) -> Optional[dict]:
     """
     Load the latest saved analysis for a ticker.
 
-    Returns:
-        Dict with keys: ticker, analysis_date, technical, fundamental,
-        sentiment, final — or None if no analysis exists.
+    Returns a dict with keys ticker, analysis_date, technical,
+    fundamental, sentiment, final — or None if there is none.
     """
-    path = os.path.join(ANALYSES_DIR, f"{ticker}_latest.json")
-    if not os.path.exists(path):
+    _ensure_table()
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT payload FROM analyses WHERE ticker = :t"),
+            {"t": ticker.strip().upper()},
+        ).first()
+    if row is None:
         return None
-
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    try:
+        return json.loads(row[0])
+    except (TypeError, ValueError):
+        return None
 
 
 def get_analysis_age_days(ticker: str) -> Optional[float]:
-    """
-    Return how many days old the latest analysis is, or None if none exists.
-    """
+    """How many days old the latest analysis is, or None if there is none."""
     data = load_analysis(ticker)
     if not data or "analysis_date" not in data:
         return None
-
     try:
         analysis_dt = datetime.strptime(data["analysis_date"], "%Y-%m-%d %H:%M:%S")
     except ValueError:
-        # Fallback for date-only format
         analysis_dt = datetime.strptime(data["analysis_date"][:10], "%Y-%m-%d")
-
-    age = datetime.now() - analysis_dt
-    return age.total_seconds() / 86400
+    return (datetime.now() - analysis_dt).total_seconds() / 86400
 
 
 def list_all_analyses() -> list[dict]:
-    """Return a summary of all saved analyses."""
-    if not os.path.exists(ANALYSES_DIR):
-        return []
+    """A summary row per saved analysis, newest first."""
+    _ensure_table()
+    with get_engine().begin() as conn:
+        rows = conn.execute(
+            text("SELECT payload FROM analyses ORDER BY updated_at DESC")
+        ).all()
 
     results = []
-    for filename in os.listdir(ANALYSES_DIR):
-        if filename.endswith("_latest.json"):
-            ticker = filename.replace("_latest.json", "")
-            data = load_analysis(ticker)
-            if data:
-                results.append({
-                    "ticker": ticker,
-                    "analysis_date": data.get("analysis_date", "Unknown"),
-                    "verdict": data.get("final", {}).get("verdict", "N/A"),
-                    "composite_score": data.get("final", {}).get("composite_score"),
-                    "support_levels": data.get("technical", {}).get("support_levels", []),
-                    "current_price": data.get("final", {}).get("current_price"),
-                })
+    for (payload,) in rows:
+        try:
+            data = json.loads(payload)
+        except (TypeError, ValueError):
+            continue
+        results.append({
+            "ticker": data.get("ticker", ""),
+            "analysis_date": data.get("analysis_date", "Unknown"),
+            "verdict": data.get("final", {}).get("verdict", "N/A"),
+            "composite_score": data.get("final", {}).get("composite_score"),
+            "support_levels": data.get("technical", {}).get("support_levels", []),
+            "current_price": data.get("final", {}).get("current_price"),
+        })
     return results
+
+
+def load_report_html(ticker: str) -> Optional[str]:
+    """The stored HTML report for a ticker, or None if there is none."""
+    _ensure_table()
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT report_html FROM analyses WHERE ticker = :t"),
+            {"t": ticker.strip().upper()},
+        ).first()
+    return row[0] if row and row[0] else None

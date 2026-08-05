@@ -167,7 +167,14 @@ class UsageTracker:
         self._s_cache_read: int = 0
         self._s_cost: float = 0.0
         self._s_calls: int = 0
-        os.makedirs("data", exist_ok=True)
+        # Read-only filesystem in a serverless function. The usage log
+        # is a local-dev convenience; losing it must never stop an
+        # analysis from running.
+        try:
+            os.makedirs("data", exist_ok=True)
+            self._can_write = True
+        except OSError:
+            self._can_write = False
 
     # ── Public: recording ──────────────────────────────────────────────
 
@@ -201,8 +208,12 @@ class UsageTracker:
             "$":   cost,
         }
         with self._lock:
-            with open(USAGE_LOG_FILE, "a", encoding="utf-8") as f:
-                f.write(json.dumps(entry) + "\n")
+            if getattr(self, "_can_write", True):
+                try:
+                    with open(USAGE_LOG_FILE, "a", encoding="utf-8") as f:
+                        f.write(json.dumps(entry) + "\n")
+                except OSError:
+                    self._can_write = False
             self._s_input       += input_tokens
             self._s_output      += output_tokens
             self._s_cache_write += cache_creation_tokens
