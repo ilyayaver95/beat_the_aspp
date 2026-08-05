@@ -63,7 +63,28 @@ RESET_REQUEST_COOLDOWN = timedelta(seconds=60)
 
 def init_db() -> None:
     """Create users/favorites tables if missing."""
-    metadata.create_all(get_engine(), tables=[users, favorites])
+    eng = get_engine()
+    metadata.create_all(eng, tables=[users, favorites])
+
+    # Case-insensitive unique email, added here rather than on the Table
+    # because the column predates multi-user signup and create_all never
+    # alters an existing table.
+    #
+    # Partial: Google-only rows and the pre-multi-user account may have
+    # an empty email, and '' is not a duplicate of ''. The application
+    # check in register_user gives the friendly message; this is the
+    # backstop for a race between two simultaneous signups.
+    ddl = (
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_ci "
+        "ON users (lower(email)) WHERE email <> ''"
+    )
+    try:
+        with eng.begin() as conn:
+            conn.execute(text(ddl))
+    except Exception:
+        # Older engines without partial-index support still get the
+        # in-transaction check in register_user.
+        pass
 
 
 # ── Password hashing ──────────────────────────────────────────────
@@ -99,6 +120,29 @@ def _validate_password(password: str) -> None:
         raise ValueError("Password is too long.")
 
 
+def _validate_email(email: str) -> str:
+    """
+    Normalise and check an email address.
+
+    Required, not optional, because password recovery keys on it: an
+    account with no email can never be recovered. Lowercased so that
+    Alice@x.com and alice@x.com cannot become two accounts that both
+    claim the same reset codes.
+    """
+    email = (email or "").strip().lower()[:200]
+    if not email:
+        raise ValueError("An email address is required for password recovery.")
+    # Deliberately permissive — one @, something either side, a dot in
+    # the domain. Stricter patterns reject valid addresses far more often
+    # than they catch typos.
+    if email.count("@") != 1:
+        raise ValueError("That does not look like a valid email address.")
+    local, _, domain = email.partition("@")
+    if not local or "." not in domain or domain.startswith(".") or domain.endswith("."):
+        raise ValueError("That does not look like a valid email address.")
+    return email
+
+
 # ── User CRUD ─────────────────────────────────────────────────────
 
 def _row_to_dict(row) -> dict | None:
@@ -108,10 +152,16 @@ def _row_to_dict(row) -> dict | None:
 
 
 def register_user(username: str, password: str, email: str = "") -> dict:
-    """Create a new password-based user. Returns the user row as a dict."""
+    """
+    Create a new password-based user. Returns the user row as a dict.
+
+    Email is required and must be unused. Both checks run inside the
+    INSERT's transaction; the unique index from init_db() is the backstop
+    for two simultaneous signups racing past the SELECT.
+    """
     username = _normalize_username(username)
     _validate_password(password)
-    email = (email or "").strip().lower()[:200]
+    email = _validate_email(email)
     pw_hash = _hash_password(password)
     now = datetime.now(timezone.utc)
 
@@ -122,6 +172,13 @@ def register_user(username: str, password: str, email: str = "") -> dict:
         ).first()
         if existing:
             raise ValueError("That username is already taken.")
+
+        taken = conn.execute(
+            text("SELECT 1 FROM users WHERE lower(email) = :e AND email <> ''"),
+            {"e": email},
+        ).first()
+        if taken:
+            raise ValueError("An account already exists for that email address.")
 
         res = conn.execute(
             text(
@@ -167,6 +224,43 @@ def login_with_password(username: str, password: str) -> dict | None:
         )
         d["last_login"] = datetime.now(timezone.utc)
         return d
+
+
+def change_password(user_id: int, current_password: str, new_password: str) -> None:
+    """
+    Change a signed-in user's password.
+
+    Requires the current password even though the caller already holds a
+    session, so a borrowed or stolen session cannot lock the real owner
+    out of their own account.
+
+    Raises ValueError with a user-facing reason on any failure.
+    """
+    _validate_password(new_password)
+
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT password_hash FROM users WHERE id = :id"),
+            {"id": int(user_id)},
+        ).first()
+        if row is None:
+            raise ValueError("Account not found.")
+
+        stored = row[0]
+        if not stored:
+            # Google-only account: there is no current password to prove.
+            raise ValueError(
+                "This account signs in with Google and has no password to change."
+            )
+        if not _verify_password(current_password, stored):
+            raise ValueError("Your current password is incorrect.")
+        if _verify_password(new_password, stored):
+            raise ValueError("The new password must be different from the current one.")
+
+        conn.execute(
+            text("UPDATE users SET password_hash = :pw WHERE id = :id"),
+            {"pw": _hash_password(new_password), "id": int(user_id)},
+        )
 
 
 def upsert_google_user(google_sub: str, email: str = "", name: str = "") -> dict:

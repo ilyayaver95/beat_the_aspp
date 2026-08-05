@@ -18,7 +18,6 @@ Workflow:
      value, unrealized P&L, realized P&L, and total return %.
 """
 
-import yfinance as yf
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -32,9 +31,13 @@ from portfolio_baseline_db import (
     qty_cost_to_value_return,
     add_trade, update_trade, delete_trade,
     get_all_trades, get_trades_for_ticker,
-    compute_combined_position, enrich_with_price,
     add_transfer, update_transfer, delete_transfer,
     get_all_transfers, get_transfer_totals,
+)
+from services.portfolio_service import (
+    build_snapshot as _build_snapshot,
+    clear_price_cache,
+    fetch_prices as _fetch_prices,
 )
 from trade_chart import build_trade_picture
 
@@ -51,22 +54,6 @@ _USER_ID = int(_USER["id"])
 render_sidebar_user_box()
 
 init_db()
-
-
-# ── Price helpers ──────────────────────────────────────────────────────────
-
-@st.cache_data(ttl=30, show_spinner=False)
-def _fetch_prices(tickers: tuple[str, ...]) -> dict[str, float]:
-    prices = {}
-    for tkr in tickers:
-        try:
-            info = yf.Ticker(tkr).fast_info
-            price = (getattr(info, "last_price", None)
-                     or getattr(info, "previous_close", None))
-            prices[tkr] = float(price) if price else 0.0
-        except Exception:
-            prices[tkr] = 0.0
-    return prices
 
 
 # ── Formatting helpers ─────────────────────────────────────────────────────
@@ -119,99 +106,6 @@ def _allocation_pie(labels: list[str], values: list[float], title: str) -> go.Fi
         font=dict(color="#eee"),
     )
     return fig
-
-
-# ── Snapshot builder ───────────────────────────────────────────────────────
-
-def _build_snapshot(user_id: int) -> tuple[list[dict], dict, dict]:
-    meta = get_meta(user_id)
-    transfers = get_transfer_totals(user_id)
-    baseline = {p["ticker"]: p for p in get_positions(user_id)}
-    trade_tickers = {t["ticker"] for t in get_all_trades(user_id)}
-    all_tickers = sorted(set(baseline.keys()) | trade_tickers)
-
-    baseline_cost_basis = sum(
-        b["quantity"] * b["avg_cost_per_share"] for b in baseline.values()
-    )
-    total_invested = round(
-        baseline_cost_basis + meta["free_cash"] + transfers["net"], 2
-    )
-
-    if not all_tickers:
-        free_cash_now = meta["free_cash"] + transfers["net"]
-        total_value   = free_cash_now
-        total_gain    = total_value - total_invested
-        return [], {
-            "total_value":     round(total_value, 2),
-            "total_invested":  total_invested,
-            "total_gain":      round(total_gain, 2),
-            "total_return_pct": round(
-                (total_gain / total_invested * 100) if total_invested > 0 else 0.0, 2
-            ),
-            "total_cost":      0.0,
-            "total_unreal":    0.0,
-            "total_real":      0.0,
-            "free_cash":       round(free_cash_now, 2),
-            "open_positions":  0,
-            "transfers_in":    transfers["total_in"],
-            "transfers_out":   transfers["total_out"],
-        }, meta
-
-    prices = _fetch_prices(tuple(all_tickers))
-
-    positions = []
-    total_value  = 0.0
-    total_cost   = 0.0
-    total_unreal = 0.0
-    total_real   = 0.0
-
-    for tkr in all_tickers:
-        b = baseline.get(tkr)
-        b_qty  = b["quantity"]            if b else 0.0
-        b_avg  = b["avg_cost_per_share"]  if b else 0.0
-        trades = get_trades_for_ticker(user_id, tkr)
-
-        pos = compute_combined_position(b_qty, b_avg, trades)
-        pos["ticker"] = tkr
-        pos["baseline_qty"]      = round(b_qty, 6)
-        pos["baseline_avg_cost"] = round(b_avg, 4)
-        pos = enrich_with_price(pos, prices.get(tkr, 0.0))
-        positions.append(pos)
-
-        if pos["current_qty"] > 0:
-            total_value  += pos["current_value"]
-            total_cost   += pos["cost_of_open_position"]
-            total_unreal += pos["unrealized_pnl"]
-        total_real += pos["realized_pnl"]
-
-    free_cash_now = (
-        meta["free_cash"]
-        + transfers["net"]
-        + sum(p["cash_flow"] for p in positions)
-    )
-    total_value += free_cash_now
-
-    total_gain        = total_value - total_invested
-    total_return_pct  = (total_gain / total_invested * 100) if total_invested > 0 else 0.0
-
-    invested_base = total_cost
-    total_pnl     = total_unreal + total_real
-
-    summary = {
-        "total_value":      round(total_value, 2),
-        "total_invested":   total_invested,
-        "total_gain":       round(total_gain, 2),
-        "total_return_pct": round(total_return_pct, 2),
-        "total_cost":       round(invested_base, 2),
-        "total_unreal":     round(total_unreal, 2),
-        "total_real":       round(total_real, 2),
-        "total_pnl":        round(total_pnl, 2),
-        "free_cash":        round(free_cash_now, 2),
-        "open_positions":   sum(1 for p in positions if p["current_qty"] > 0),
-        "transfers_in":     transfers["total_in"],
-        "transfers_out":    transfers["total_out"],
-    }
-    return positions, summary, meta
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -573,7 +467,7 @@ with st.expander(
                 })
 
             tickers_needed = tuple(r["ticker"] for r in payload_rows)
-            _fetch_prices.clear()
+            clear_price_cache()
             live_prices = _fetch_prices(tickers_needed) if tickers_needed else {}
 
             missing = [
@@ -591,7 +485,7 @@ with st.expander(
                     _USER_ID, payload_rows, live_prices,
                 )
                 set_meta(_USER_ID, float(free_cash_in), str(as_of_in))
-                _fetch_prices.clear()
+                clear_price_cache()
                 st.success("Baseline saved.")
                 st.rerun()
         except ValueError as e:
@@ -661,7 +555,7 @@ with col_form:
                         price_per_share=price_in,
                         notes=notes_in,
                     )
-                    _fetch_prices.clear()
+                    clear_price_cache()
                     st.success(
                         f"{action_in} recorded: {qty_in:.4g} × **{ticker_in}** "
                         f"@ ${price_in:.2f} (id #{new_id})"
@@ -810,7 +704,7 @@ with col_history:
                         for err in errors:
                             st.error(err)
                     else:
-                        _fetch_prices.clear()
+                        clear_price_cache()
                         st.success("Changes saved.")
                         st.rerun()
             else:
