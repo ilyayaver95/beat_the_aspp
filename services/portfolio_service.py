@@ -1,0 +1,186 @@
+"""
+services/portfolio_service.py
+=============================
+The portfolio snapshot — baseline positions + forward trades + transfers
+rolled through live prices into positions and summary totals.
+
+Extracted from pages/1_Portfolio.py so the Streamlit page and the Vercel
+Python API share one implementation. Keep this module free of streamlit
+imports: it runs inside a serverless function where there is no session.
+
+The only thing that had to change in the move was the price cache. The
+page used @st.cache_data(ttl=30), which needs a Streamlit runtime; this
+uses a plain TTLCache with the same 30-second window.
+"""
+
+from __future__ import annotations
+
+import threading
+
+import yfinance as yf
+from cachetools import TTLCache
+
+from portfolio_baseline_db import (
+    compute_combined_position,
+    enrich_with_price,
+    get_all_trades,
+    get_meta,
+    get_positions,
+    get_trades_for_ticker,
+    get_transfer_totals,
+)
+
+# 30s TTL matches the old @st.cache_data(ttl=30) on the Portfolio page.
+# Shared across users on purpose — a quote is not user-specific, and on
+# Vercel this also means one warm function serves every device.
+_PRICE_CACHE: TTLCache = TTLCache(maxsize=512, ttl=30)
+_PRICE_LOCK = threading.Lock()
+
+
+def fetch_prices(tickers: tuple[str, ...]) -> dict[str, float]:
+    """
+    Last price per ticker, 0.0 when unavailable.
+
+    A failed lookup yields 0.0 rather than raising, matching the original
+    behaviour: one dead ticker must not blank out the whole dashboard.
+    Note that 0.0 is not cached, so a transient Yahoo failure is retried
+    on the next call instead of being pinned for the full TTL.
+    """
+    prices: dict[str, float] = {}
+    missing: list[str] = []
+
+    with _PRICE_LOCK:
+        for tkr in tickers:
+            cached = _PRICE_CACHE.get(tkr)
+            if cached is not None:
+                prices[tkr] = cached
+            else:
+                missing.append(tkr)
+
+    for tkr in missing:
+        try:
+            info = yf.Ticker(tkr).fast_info
+            price = (getattr(info, "last_price", None)
+                     or getattr(info, "previous_close", None))
+            value = float(price) if price else 0.0
+        except Exception:
+            value = 0.0
+        prices[tkr] = value
+        if value:
+            with _PRICE_LOCK:
+                _PRICE_CACHE[tkr] = value
+
+    return prices
+
+
+def clear_price_cache() -> None:
+    """
+    Drop every cached quote so the next fetch hits Yahoo.
+
+    Replaces `_fetch_prices.clear()` from the @st.cache_data era. The
+    Streamlit page calls this right after a write (a trade added, a
+    baseline saved) so the dashboard reflects the change immediately
+    instead of waiting out the TTL.
+    """
+    with _PRICE_LOCK:
+        _PRICE_CACHE.clear()
+
+
+def build_snapshot(user_id: int) -> tuple[list[dict], dict, dict]:
+    """
+    Return (positions, summary, meta) for one user.
+
+    positions — one dict per ticker held in the baseline or traded since,
+                enriched with the current price.
+    summary   — portfolio totals: value, invested, gain, return %, cash.
+    meta      — the user's baseline row (free_cash, as_of_date).
+    """
+    meta = get_meta(user_id)
+    transfers = get_transfer_totals(user_id)
+    baseline = {p["ticker"]: p for p in get_positions(user_id)}
+    trade_tickers = {t["ticker"] for t in get_all_trades(user_id)}
+    all_tickers = sorted(set(baseline.keys()) | trade_tickers)
+
+    baseline_cost_basis = sum(
+        b["quantity"] * b["avg_cost_per_share"] for b in baseline.values()
+    )
+    total_invested = round(
+        baseline_cost_basis + meta["free_cash"] + transfers["net"], 2
+    )
+
+    if not all_tickers:
+        free_cash_now = meta["free_cash"] + transfers["net"]
+        total_value = free_cash_now
+        total_gain = total_value - total_invested
+        return [], {
+            "total_value":     round(total_value, 2),
+            "total_invested":  total_invested,
+            "total_gain":      round(total_gain, 2),
+            "total_return_pct": round(
+                (total_gain / total_invested * 100) if total_invested > 0 else 0.0, 2
+            ),
+            "total_cost":      0.0,
+            "total_unreal":    0.0,
+            "total_real":      0.0,
+            "total_pnl":       0.0,
+            "free_cash":       round(free_cash_now, 2),
+            "open_positions":  0,
+            "transfers_in":    transfers["total_in"],
+            "transfers_out":   transfers["total_out"],
+        }, meta
+
+    prices = fetch_prices(tuple(all_tickers))
+
+    positions = []
+    total_value  = 0.0
+    total_cost   = 0.0
+    total_unreal = 0.0
+    total_real   = 0.0
+
+    for tkr in all_tickers:
+        b = baseline.get(tkr)
+        b_qty = b["quantity"]           if b else 0.0
+        b_avg = b["avg_cost_per_share"] if b else 0.0
+        trades = get_trades_for_ticker(user_id, tkr)
+
+        pos = compute_combined_position(b_qty, b_avg, trades)
+        pos["ticker"] = tkr
+        pos["baseline_qty"]      = round(b_qty, 6)
+        pos["baseline_avg_cost"] = round(b_avg, 4)
+        pos = enrich_with_price(pos, prices.get(tkr, 0.0))
+        positions.append(pos)
+
+        if pos["current_qty"] > 0:
+            total_value  += pos["current_value"]
+            total_cost   += pos["cost_of_open_position"]
+            total_unreal += pos["unrealized_pnl"]
+        total_real += pos["realized_pnl"]
+
+    free_cash_now = (
+        meta["free_cash"]
+        + transfers["net"]
+        + sum(p["cash_flow"] for p in positions)
+    )
+    total_value += free_cash_now
+
+    total_gain       = total_value - total_invested
+    total_return_pct = (total_gain / total_invested * 100) if total_invested > 0 else 0.0
+
+    invested_base = total_cost
+    total_pnl     = total_unreal + total_real
+
+    summary = {
+        "total_value":      round(total_value, 2),
+        "total_invested":   total_invested,
+        "total_gain":       round(total_gain, 2),
+        "total_return_pct": round(total_return_pct, 2),
+        "total_cost":       round(invested_base, 2),
+        "total_unreal":     round(total_unreal, 2),
+        "total_real":       round(total_real, 2),
+        "total_pnl":        round(total_pnl, 2),
+        "free_cash":        round(free_cash_now, 2),
+        "open_positions":   sum(1 for p in positions if p["current_qty"] > 0),
+        "transfers_in":     transfers["total_in"],
+        "transfers_out":    transfers["total_out"],
+    }
+    return positions, summary, meta

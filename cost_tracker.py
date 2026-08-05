@@ -78,8 +78,23 @@ def set_context(ticker: str, operation: str) -> None:
     _ctx.operation = operation
 
 
+def set_user(user_id: int | None) -> None:
+    """
+    Tag subsequent calls on this thread with the user who triggered them.
+
+    Thread-local rather than global because a Vercel function serves
+    several requests at once, and the three agents each run on their own
+    worker thread — a module-level value would mix users' spend together.
+    """
+    _ctx.user_id = user_id
+
+
 def _get_context() -> tuple[str, str]:
     return getattr(_ctx, "ticker", "unknown"), getattr(_ctx, "operation", "unknown")
+
+
+def _get_user() -> int | None:
+    return getattr(_ctx, "user_id", None)
 
 
 # ── Cost calculation ───────────────────────────────────────────────────────
@@ -206,7 +221,10 @@ class UsageTracker:
             "cw":  cache_creation_tokens,
             "cr":  cache_read_tokens,
             "$":   cost,
+            "uid": _get_user(),
         }
+        _db_record(entry)
+
         with self._lock:
             if getattr(self, "_can_write", True):
                 try:
@@ -422,3 +440,108 @@ class TrackedMessages:
     def __getattr__(self, name):
         """Forward .create() and any other methods to the real messages object."""
         return getattr(self._real, name)
+
+
+# ── Database-backed usage log ─────────────────────────────────────────────
+#
+# The JSONL file above is a local-dev convenience and is lost on Vercel,
+# where the filesystem is read-only and every invocation is fresh. These
+# helpers mirror each record into Postgres so the cost panel works in the
+# deployed app too. Failures here never interrupt an analysis: losing an
+# accounting row must not cost the user their run.
+
+def _db_record(entry: dict) -> None:
+    try:
+        from sqlalchemy import text as _t
+        from db import get_engine
+
+        eng = get_engine()
+        with eng.begin() as conn:
+            conn.execute(_t(
+                "CREATE TABLE IF NOT EXISTS usage_log ("
+                "  id SERIAL PRIMARY KEY,"
+                "  user_id INTEGER,"
+                "  ts TIMESTAMPTZ NOT NULL,"
+                "  ticker VARCHAR(16),"
+                "  operation VARCHAR(64),"
+                "  model VARCHAR(96),"
+                "  input_tokens INTEGER, output_tokens INTEGER,"
+                "  cache_write INTEGER, cache_read INTEGER,"
+                "  cost DOUBLE PRECISION)"
+            ) if eng.dialect.name == "postgresql" else _t(
+                "CREATE TABLE IF NOT EXISTS usage_log ("
+                "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "  user_id INTEGER,"
+                "  ts TIMESTAMP NOT NULL,"
+                "  ticker VARCHAR(16),"
+                "  operation VARCHAR(64),"
+                "  model VARCHAR(96),"
+                "  input_tokens INTEGER, output_tokens INTEGER,"
+                "  cache_write INTEGER, cache_read INTEGER,"
+                "  cost DOUBLE PRECISION)"
+            ))
+            conn.execute(_t(
+                "INSERT INTO usage_log "
+                "(user_id, ts, ticker, operation, model, input_tokens,"
+                " output_tokens, cache_write, cache_read, cost) "
+                "VALUES (:u,:ts,:tk,:op,:m,:i,:o,:cw,:cr,:c)"
+            ), {
+                "u": entry.get("uid"),
+                "ts": datetime.fromisoformat(entry["ts"]),
+                "tk": entry.get("tkr"), "op": entry.get("op"),
+                "m": entry.get("mdl"), "i": entry.get("in"),
+                "o": entry.get("out"), "cw": entry.get("cw"),
+                "cr": entry.get("cr"), "c": entry.get("$"),
+            })
+    except Exception:
+        pass
+
+
+def db_stats(user_id: int | None = None) -> dict:
+    """
+    Spend and token totals from the database.
+
+    Returns {"day": {...}, "month": {...}, "total": {...}, "by_model": [...]}
+    scoped to one user, or across everyone when user_id is None.
+    """
+    from sqlalchemy import text as _t
+    from db import get_engine
+
+    def _row(where: str, params: dict) -> dict:
+        sql = (
+            "SELECT COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),"
+            "       COALESCE(SUM(cache_write),0), COALESCE(SUM(cache_read),0),"
+            "       COALESCE(SUM(cost),0), COUNT(*) FROM usage_log " + where
+        )
+        with get_engine().begin() as conn:
+            r = conn.execute(_t(sql), params).first()
+        return {
+            "input": int(r[0]), "output": int(r[1]),
+            "cache_write": int(r[2]), "cache_read": int(r[3]),
+            "cost": float(r[4]), "calls": int(r[5]),
+        }
+
+    try:
+        now = datetime.now(timezone.utc)
+        scope = "WHERE user_id = :u" if user_id is not None else "WHERE 1=1"
+        base = {"u": user_id} if user_id is not None else {}
+
+        day = _row(f"{scope} AND ts > :since", {**base, "since": now - timedelta(days=1)})
+        month = _row(f"{scope} AND ts > :since", {**base, "since": now - timedelta(days=30)})
+        total = _row(scope, base)
+
+        with get_engine().begin() as conn:
+            rows = conn.execute(_t(
+                "SELECT model, COUNT(*), COALESCE(SUM(cost),0) FROM usage_log "
+                + scope + " GROUP BY model ORDER BY 3 DESC"
+            ), base).all()
+        by_model = [
+            {"model": r[0] or "unknown", "calls": int(r[1]), "cost": float(r[2])}
+            for r in rows
+        ]
+        return {"day": day, "month": month, "total": total, "by_model": by_model}
+    except Exception:
+        empty = {"input": 0, "output": 0, "cache_write": 0, "cache_read": 0,
+                 "cost": 0.0, "calls": 0}
+        return {"day": empty, "month": dict(empty), "total": dict(empty),
+                "by_model": []}

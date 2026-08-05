@@ -50,6 +50,34 @@ analyses = Table(
 def init_db() -> None:
     eng = get_engine()
     metadata.create_all(eng, tables=[analyses])
+    # Every run is also appended to analysis_history, so an old verdict
+    # can be reread instead of being overwritten by the next run. The
+    # `analyses` row stays the "latest" pointer everything else reads.
+    try:
+        with eng.begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS analysis_history ("
+                "  id SERIAL PRIMARY KEY,"
+                "  ticker VARCHAR(16) NOT NULL,"
+                "  analysis_date VARCHAR(19) NOT NULL,"
+                "  payload TEXT NOT NULL,"
+                "  report_html TEXT,"
+                "  created_at TIMESTAMPTZ NOT NULL)"
+            ) if eng.dialect.name == "postgresql" else text(
+                "CREATE TABLE IF NOT EXISTS analysis_history ("
+                "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "  ticker VARCHAR(16) NOT NULL,"
+                "  analysis_date VARCHAR(19) NOT NULL,"
+                "  payload TEXT NOT NULL,"
+                "  report_html TEXT,"
+                "  created_at TIMESTAMP NOT NULL)"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS idx_hist_ticker "
+                "ON analysis_history (ticker, created_at DESC)"
+            ))
+    except Exception:
+        pass
     # report_html was added after the table shipped, and create_all never
     # alters an existing table.
     try:
@@ -113,6 +141,16 @@ def save_analysis(
     )
     with eng.begin() as conn:
         conn.execute(text(sql), {
+            "t": ticker, "d": data["analysis_date"], "p": payload,
+            "h": report_html, "now": now,
+        })
+        # Append to the history alongside the latest-row upsert, in the
+        # same transaction so the two can never disagree.
+        conn.execute(text(
+            "INSERT INTO analysis_history "
+            "(ticker, analysis_date, payload, report_html, created_at) "
+            "VALUES (:t, :d, :p, :h, :now)"
+        ), {
             "t": ticker, "d": data["analysis_date"], "p": payload,
             "h": report_html, "now": now,
         })
@@ -187,3 +225,51 @@ def load_report_html(ticker: str) -> Optional[str]:
             {"t": ticker.strip().upper()},
         ).first()
     return row[0] if row and row[0] else None
+
+
+# ── History ───────────────────────────────────────────────────────
+
+
+def list_history(ticker: str) -> list[dict]:
+    """Every stored run for a ticker, newest first."""
+    _ensure_table()
+    with get_engine().begin() as conn:
+        rows = conn.execute(text(
+            "SELECT id, analysis_date, payload, "
+            "       CASE WHEN report_html IS NULL THEN 0 ELSE 1 END "
+            "FROM analysis_history WHERE ticker = :t "
+            "ORDER BY created_at DESC LIMIT 60"
+        ), {"t": ticker.strip().upper()}).all()
+
+    out = []
+    for rid, when, payload, has_html in rows:
+        try:
+            final = json.loads(payload).get("final", {})
+        except (TypeError, ValueError):
+            final = {}
+        out.append({
+            "id": int(rid),
+            "analysis_date": when,
+            "verdict": final.get("verdict"),
+            "composite_score": final.get("composite_score"),
+            "current_price": final.get("current_price"),
+            "has_report": bool(has_html),
+        })
+    return out
+
+
+def load_history_entry(entry_id: int) -> Optional[dict]:
+    """One historical run by id, with its report."""
+    _ensure_table()
+    with get_engine().begin() as conn:
+        row = conn.execute(text(
+            "SELECT payload, report_html FROM analysis_history WHERE id = :i"
+        ), {"i": int(entry_id)}).first()
+    if row is None:
+        return None
+    try:
+        data = json.loads(row[0])
+    except (TypeError, ValueError):
+        return None
+    data["report_html"] = row[1]
+    return data

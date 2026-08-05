@@ -1,0 +1,990 @@
+"""
+services/api_app.py
+===================
+Portfolio HTTP API — a Vercel Python function wrapping the existing
+*_db.py modules. No business logic lives here: every endpoint is a thin
+adapter over functions that already validate their input and scope every
+query by user_id.
+
+Trust model
+-----------
+This function is NOT called by the browser. The Next.js server verifies
+the Auth.js session, then calls here with two headers:
+
+    X-Internal-Secret : must equal INTERNAL_API_SECRET
+    X-User-Id         : the id from the verified session
+
+Without a matching secret every request is rejected, so `X-User-Id` can
+never be chosen by a client. That header is the only source of user
+identity — no endpoint accepts a user_id in a path, query or body.
+
+Flat paths
+----------
+Every route is a SINGLE segment under /api/py, and record ids travel as
+query params rather than path segments (?trade_id=12). That is forced by
+the platform: Vercel's Python builder matches the catch-all filename
+api/py/[...path].py against one segment only, so /api/py/portfolio/trades
+never reaches this app — it falls through to the Next.js 404 handler.
+Measured, not assumed.
+
+Served on Vercel by api/py/[...path].py, whose filename makes Vercel's
+filesystem router hand it every /api/py/* request with the original path
+intact. That is why there is no rewrite: a plain api/index.py is routed
+only on the exact path /api/index, and every sub-path 404s.
+
+Local dev:
+    uvicorn services.api_app:app --reload --port 8010
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import sys
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request  # noqa: E402
+from fastapi.responses import HTMLResponse, JSONResponse  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
+
+import auth_db  # noqa: E402
+from alerts import email_sender  # noqa: E402
+import db as _db  # noqa: E402
+import portfolio_baseline_db as pbdb  # noqa: E402
+from services.portfolio_service import build_snapshot, clear_price_cache, fetch_prices  # noqa: E402
+from services.trade_picture import build_trade_picture  # noqa: E402
+
+app = FastAPI(title="Beat the ASPP — Portfolio API", docs_url=None, redoc_url=None)
+
+# Routes are declared once on this router and mounted under two prefixes
+# (see the bottom of the file), because Vercel and local dev deliver
+# different paths to the same app.
+router = APIRouter()
+
+_INTERNAL_SECRET = os.environ.get("INTERNAL_API_SECRET", "")
+
+# Each analysis is four LLM calls billed to the server's own keys, and
+# registration is open — so runs are capped per user per day.
+MAX_RUNS_PER_DAY = int(os.environ.get("ANALYSIS_MAX_RUNS_PER_DAY", "10"))
+
+
+# ── Auth dependency ───────────────────────────────────────────────
+
+def require_secret(x_internal_secret: str = Header(default="")) -> None:
+    """
+    Check only the shared secret, with no user identity.
+
+    Used by the password-reset endpoints: the caller is by definition
+    not logged in, so there is no session to derive a user_id from. The
+    secret still confines these routes to the Next.js server, keeping
+    them off the open internet.
+    """
+    if not _INTERNAL_SECRET:
+        raise HTTPException(503, "INTERNAL_API_SECRET is not configured.")
+    if not secrets.compare_digest(x_internal_secret, _INTERNAL_SECRET):
+        raise HTTPException(401, "Bad internal secret.")
+
+
+def current_user_id(
+    x_internal_secret: str = Header(default=""),
+    x_user_id: str = Header(default=""),
+) -> int:
+    """
+    Resolve the caller's user_id, or refuse the request.
+
+    compare_digest keeps the secret check constant-time. A missing
+    INTERNAL_API_SECRET fails closed — an unset env var must never mean
+    "allow everyone".
+    """
+    require_secret(x_internal_secret)
+    try:
+        uid = int(x_user_id)
+    except (TypeError, ValueError):
+        raise HTTPException(401, "Missing or malformed X-User-Id.")
+    if uid <= 0:
+        raise HTTPException(401, "Invalid user id.")
+    return uid
+
+
+UserId = Depends(current_user_id)
+SecretOnly = Depends(require_secret)
+
+
+# ── Error handling ────────────────────────────────────────────────
+
+@app.exception_handler(ValueError)
+async def _value_error_handler(request: Request, exc: ValueError) -> JSONResponse:
+    """
+    Surface the validators in portfolio_baseline_db as HTTP 400.
+
+    Those messages ("Quantity must be a positive number.") are already
+    user-facing, so the UI can show them directly instead of the rules
+    being restated in TypeScript.
+    """
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+# ── Request models ────────────────────────────────────────────────
+
+class MetaIn(BaseModel):
+    free_cash: float
+    as_of_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class PositionIn(BaseModel):
+    ticker: str
+    quantity: float
+    avg_cost_per_share: float
+
+
+class PositionsIn(BaseModel):
+    positions: list[PositionIn]
+
+
+class TradeIn(BaseModel):
+    ticker: str
+    action: str
+    trade_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    quantity: float
+    price_per_share: float
+    notes: str = ""
+
+
+class TransferIn(BaseModel):
+    direction: str
+    transfer_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    amount: float
+    notes: str = ""
+
+
+class FavoriteIn(BaseModel):
+    ticker: str
+
+
+# ── Health ────────────────────────────────────────────────────────
+
+@router.get("/health")
+def health() -> dict:
+    """Unauthenticated. Reports which database the function resolved."""
+    engine = _db.get_engine()
+    return {
+        "ok": True,
+        "dialect": engine.dialect.name,
+        "database": engine.url.database,
+    }
+
+
+@router.get("/health-quote")
+def health_quote(ticker: str = "AAPL") -> dict:
+    """
+    Unauthenticated yfinance probe.
+
+    Exists to answer the one question that decides the architecture:
+    does Yahoo serve Vercel's datacenter IPs, or rate-limit them? A
+    price of 0.0 here means yfinance is being blocked in production even
+    though it works from a laptop.
+    """
+    prices = fetch_prices((ticker.upper(),))
+    price = prices.get(ticker.upper(), 0.0)
+    return {"ticker": ticker.upper(), "price": price, "ok": price > 0}
+
+
+# ── Snapshot ──────────────────────────────────────────────────────
+
+@router.get("/snapshot")
+def portfolio_snapshot(user_id: int = UserId) -> dict:
+    positions, summary, meta = build_snapshot(user_id)
+    return {"positions": positions, "summary": summary, "meta": meta}
+
+
+# ── Meta ──────────────────────────────────────────────────────────
+
+@router.get("/meta")
+def get_meta(user_id: int = UserId) -> dict:
+    return pbdb.get_meta(user_id)
+
+
+@router.put("/meta")
+def put_meta(body: MetaIn, user_id: int = UserId) -> dict:
+    pbdb.set_meta(user_id, body.free_cash, body.as_of_date)
+    clear_price_cache()
+    return pbdb.get_meta(user_id)
+
+
+# ── Baseline positions ────────────────────────────────────────────
+
+@router.get("/positions")
+def get_positions(user_id: int = UserId) -> list[dict]:
+    return pbdb.get_positions(user_id)
+
+
+@router.put("/positions")
+def put_positions(body: PositionsIn, user_id: int = UserId) -> list[dict]:
+    """Replace the whole baseline. Mirrors the grid-save in the UI."""
+    pbdb.replace_all_positions(
+        user_id, [p.model_dump() for p in body.positions]
+    )
+    clear_price_cache()
+    return pbdb.get_positions(user_id)
+
+
+@router.delete("/positions")
+def delete_position(ticker: str = Query(...), user_id: int = UserId) -> dict:
+    pbdb.delete_position(user_id, ticker)
+    return {"deleted": ticker.strip().upper()}
+
+
+# ── Trades ────────────────────────────────────────────────────────
+
+@router.get("/trades")
+def get_trades(user_id: int = UserId) -> list[dict]:
+    return pbdb.get_all_trades(user_id)
+
+
+@router.post("/trades", status_code=201)
+def post_trade(body: TradeIn, user_id: int = UserId) -> dict:
+    trade_id = pbdb.add_trade(
+        user_id, body.ticker, body.action, body.trade_date,
+        body.quantity, body.price_per_share, body.notes,
+    )
+    clear_price_cache()
+    return {"id": trade_id}
+
+
+@router.patch("/trades")
+def patch_trade(body: TradeIn, trade_id: int = Query(...), user_id: int = UserId) -> dict:
+    pbdb.update_trade(
+        trade_id, user_id, body.ticker, body.action, body.trade_date,
+        body.quantity, body.price_per_share, body.notes,
+    )
+    clear_price_cache()
+    return {"id": trade_id}
+
+
+@router.delete("/trades")
+def remove_trade(trade_id: int = Query(...), user_id: int = UserId) -> dict:
+    pbdb.delete_trade(trade_id, user_id)
+    clear_price_cache()
+    return {"deleted": trade_id}
+
+
+# ── Transfers ─────────────────────────────────────────────────────
+
+@router.get("/transfers")
+def get_transfers(user_id: int = UserId) -> list[dict]:
+    return pbdb.get_all_transfers(user_id)
+
+
+@router.post("/transfers", status_code=201)
+def post_transfer(body: TransferIn, user_id: int = UserId) -> dict:
+    transfer_id = pbdb.add_transfer(
+        user_id, body.direction, body.transfer_date, body.amount, body.notes,
+    )
+    clear_price_cache()
+    return {"id": transfer_id}
+
+
+@router.patch("/transfers")
+def patch_transfer(body: TransferIn, transfer_id: int = Query(...), user_id: int = UserId) -> dict:
+    pbdb.update_transfer(
+        transfer_id, user_id, body.direction, body.transfer_date,
+        body.amount, body.notes,
+    )
+    clear_price_cache()
+    return {"id": transfer_id}
+
+
+@router.delete("/transfers")
+def remove_transfer(transfer_id: int = Query(...), user_id: int = UserId) -> dict:
+    pbdb.delete_transfer(transfer_id, user_id)
+    clear_price_cache()
+    return {"deleted": transfer_id}
+
+
+# ── Favorites ─────────────────────────────────────────────────────
+
+@router.get("/favorites")
+def get_favorites(user_id: int = UserId) -> list[str]:
+    return auth_db.get_favorites(user_id)
+
+
+@router.post("/favorites", status_code=201)
+def post_favorite(body: FavoriteIn, user_id: int = UserId) -> list[str]:
+    auth_db.add_favorite(user_id, body.ticker)
+    return auth_db.get_favorites(user_id)
+
+
+@router.delete("/favorites")
+def remove_favorite(ticker: str = Query(...), user_id: int = UserId) -> list[str]:
+    auth_db.remove_favorite(user_id, ticker)
+    return auth_db.get_favorites(user_id)
+
+
+# ── Quotes ────────────────────────────────────────────────────────
+
+@router.get("/quotes")
+def quotes(tickers: str, user_id: int = UserId) -> dict[str, float]:
+    """Comma-separated tickers -> last price. Backs the baseline editor."""
+    wanted = tuple(
+        t.strip().upper() for t in tickers.split(",") if t.strip()
+    )[:50]
+    if not wanted:
+        return {}
+    return fetch_prices(wanted)
+
+
+# ── Mounting ──────────────────────────────────────────────────────
+#
+# Declaring routes on a router keeps the prefix in one place.
+
+
+# ── Password reset ────────────────────────────────────────────────
+#
+# Two stages, mirroring _render_reset_tab() in auth.py: request a code
+# by email, then redeem it with a new password. Both are secret-gated
+# but user-less — the caller has no session yet.
+
+
+class ResetRequestIn(BaseModel):
+    email: str
+
+
+class ResetConfirmIn(BaseModel):
+    email: str
+    code: str
+    new_password: str
+
+
+@router.post("/reset-request")
+def reset_request(body: ResetRequestIn, _: None = SecretOnly) -> dict:
+    """
+    Issue a reset code and email it.
+
+    The response NEVER reveals whether the address belongs to an
+    account. auth_db.create_password_reset_code returns None both for an
+    unknown email and for one still inside the 60s cooldown, and either
+    way this reports the same thing — otherwise the endpoint becomes a
+    way to enumerate who has an account here.
+
+    `delivered` is about email transport, not about whether a code was
+    made. It is False when SMTP is unconfigured, because the dev-file
+    fallback writes somewhere nobody can read in a serverless function;
+    the UI uses it to say "email isn't set up" rather than leaving
+    someone waiting for a message that will never arrive.
+    """
+    email = (body.email or "").strip()
+    generic = {"ok": True, "delivered": True}
+
+    # Check transport BEFORE issuing anything. Done the other way round,
+    # the 60-second cooldown short-circuits first and the caller is told
+    # "a code is on its way" when the server has no way to send one —
+    # true of any address, so reporting it leaks nothing.
+    if not email_sender.is_configured():
+        return {"ok": True, "delivered": False}
+
+    if not email:
+        return generic
+
+    code = auth_db.create_password_reset_code(email)
+    if code is None:
+        return generic
+
+    result = email_sender.send_email(
+        to_addr=email,
+        subject="Your Beat the ASPP password reset code",
+        body=(
+            f"Your password reset code is: {code}\n\n"
+            "It expires in 15 minutes and can only be used once.\n\n"
+            "If you did not request this, you can ignore this email — "
+            "your password has not changed."
+        ),
+    )
+    return {"ok": True, "delivered": bool(result.get("sent"))}
+
+
+@router.post("/reset-confirm")
+def reset_confirm(body: ResetConfirmIn, _: None = SecretOnly) -> dict:
+    """
+    Redeem a code and set the new password.
+
+    auth_db.reset_password_with_code raises ValueError when the new
+    password fails validation (too short, too long) — the global handler
+    turns that into a 400 carrying the specific reason. A False return
+    means the code itself was wrong, expired, or already spent.
+    """
+    ok = auth_db.reset_password_with_code(
+        email=(body.email or "").strip(),
+        code=body.code,
+        new_password=body.new_password,
+    )
+    if not ok:
+        raise HTTPException(400, "That code is invalid, expired, or already used.")
+    return {"ok": True}
+
+
+# ── Accounts ──────────────────────────────────────────────────────
+
+
+class RegisterIn(BaseModel):
+    username: str
+    email: str
+    password: str
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@router.post("/register", status_code=201)
+def register(body: RegisterIn, _: None = SecretOnly) -> dict:
+    """
+    Create an account. Secret-gated but user-less — signing up is the one
+    thing you do without a session.
+
+    Unlike the reset endpoints, this one DOES report "username taken" and
+    "email already registered". That is unavoidable: the caller has to be
+    told why their signup failed. auth_db.register_user raises ValueError
+    with the specific reason and the global handler turns it into a 400.
+    """
+    user = auth_db.register_user(
+        username=body.username,
+        password=body.password,
+        email=body.email,
+    )
+    return {"id": user["id"], "username": user["username"], "email": user["email"]}
+
+
+@router.get("/me")
+def me(user_id: int = UserId) -> dict:
+    """The signed-in account. Never returns password_hash."""
+    user = auth_db.get_user_by_id(user_id)
+    if user is None:
+        raise HTTPException(404, "Account not found.")
+    return {
+        "id": user["id"],
+        "username": user["username"],
+        "email": user.get("email") or "",
+        "has_password": bool(user.get("password_hash")),
+        "is_google": bool(user.get("google_sub")),
+    }
+
+
+@router.post("/change-password")
+def change_password(body: ChangePasswordIn, user_id: int = UserId) -> dict:
+    """
+    Change the signed-in user's password.
+
+    user_id comes from the verified session, never the body, so one
+    account can never change another's password.
+    """
+    auth_db.change_password(
+        user_id=user_id,
+        current_password=body.current_password,
+        new_password=body.new_password,
+    )
+    return {"ok": True}
+
+
+# ── Trade picture ─────────────────────────────────────────────────
+
+@router.get("/trade-picture")
+def trade_picture(ticker: str = Query(...), user_id: int = UserId) -> dict:
+    """
+    Price history for one ticker with the caller's own executions marked.
+
+    Returns raw points rather than a rendered chart: plotly is 63 MB the
+    function does not need, and the React side draws it as SVG.
+
+    A baseline holding has no trade row, so one is synthesised from the
+    baseline position — otherwise a ticker you have held since before
+    you started logging trades would show an empty chart.
+    """
+    t = ticker.strip().upper()
+    trades = pbdb.get_trades_for_ticker(user_id, t)
+
+    baseline = next(
+        (p for p in pbdb.get_positions(user_id) if p["ticker"] == t), None
+    )
+    if baseline and baseline["quantity"] > 0:
+        meta = pbdb.get_meta(user_id)
+        trades = [{
+            "ticker": t,
+            "action": "BUY",
+            "trade_date": meta.get("as_of_date") or "",
+            "quantity": baseline["quantity"],
+            "price_per_share": baseline["avg_cost_per_share"],
+            "notes": "baseline",
+        }] + trades
+
+    return build_trade_picture(t, trades)
+
+
+# ── Analysis ──────────────────────────────────────────────────────
+#
+# orchestrator and its agent/tool tree are imported lazily inside the
+# handler, not at module scope: this file also serves every portfolio
+# request, and pulling the LLM stack in on import would add seconds to
+# each of those cold starts for no benefit.
+
+
+# Providers this deployment can run. Ollama is absent deliberately: it
+# needs localhost:11434, which does not exist on a serverless host.
+ANALYSIS_PROVIDERS = ("groq", "gemini", "api")
+
+
+class AnalyzeIn(BaseModel):
+    ticker: str
+    # Defaults to a FREE provider. Anthropic must never be the fallback
+    # for a malformed request — that spends real money on a typo.
+    provider: str = "groq"
+    model: str | None = None
+
+
+def _runs_in_last_day(user_id: int) -> int:
+    """How many analyses this user has started in the last 24 hours."""
+    from sqlalchemy import text as _t
+    with _db.get_engine().begin() as conn:
+        conn.execute(_t(
+            "CREATE TABLE IF NOT EXISTS analysis_runs ("
+            "  id SERIAL PRIMARY KEY,"
+            "  user_id INTEGER NOT NULL,"
+            "  ticker VARCHAR(16) NOT NULL,"
+            "  created_at TIMESTAMPTZ NOT NULL)"
+        ) if _db.is_postgres() else _t(
+            "CREATE TABLE IF NOT EXISTS analysis_runs ("
+            "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "  user_id INTEGER NOT NULL,"
+            "  ticker VARCHAR(16) NOT NULL,"
+            "  created_at TIMESTAMP NOT NULL)"
+        ))
+        row = conn.execute(_t(
+            "SELECT COUNT(*) FROM analysis_runs "
+            "WHERE user_id = :u AND created_at > :since"
+        ), {"u": user_id, "since": datetime.now(timezone.utc) - timedelta(days=1)}).first()
+    return int(row[0]) if row else 0
+
+
+def _record_run(user_id: int, ticker: str) -> None:
+    from sqlalchemy import text as _t
+    with _db.get_engine().begin() as conn:
+        conn.execute(_t(
+            "INSERT INTO analysis_runs (user_id, ticker, created_at) "
+            "VALUES (:u, :t, :now)"
+        ), {"u": user_id, "t": ticker, "now": datetime.now(timezone.utc)})
+
+
+@router.get("/analyses")
+def list_analyses(_: int = UserId) -> list[dict]:
+    """
+    Every stored analysis, newest first.
+
+    Not user-scoped, matching analysis_store: the rows are derived from
+    public market data and identical for everyone, so one LLM run serves
+    all accounts instead of one per account.
+    """
+    import analysis_store
+    return analysis_store.list_all_analyses()
+
+
+@router.get("/analysis")
+def get_analysis(ticker: str = Query(...), _: int = UserId) -> dict:
+    import analysis_store
+    data = analysis_store.load_analysis(ticker)
+    if data is None:
+        raise HTTPException(404, f"No stored analysis for {ticker.upper()}.")
+    data["age_days"] = analysis_store.get_analysis_age_days(ticker)
+    return data
+
+
+@router.get("/analysis-quota")
+def analysis_quota(user_id: int = UserId) -> dict:
+    used = _runs_in_last_day(user_id)
+    return {"used": used, "limit": MAX_RUNS_PER_DAY,
+            "remaining": max(0, MAX_RUNS_PER_DAY - used)}
+
+
+@router.post("/analyze")
+def analyze(body: AnalyzeIn, user_id: int = UserId) -> dict:
+    """
+    Run the full three-agent analysis for one ticker and store it.
+
+    Rate-limited per user because each run costs real money on the
+    server's own API keys, and anyone can register.
+    """
+    ticker = body.ticker.strip().upper()
+    if not ticker or len(ticker) > 10:
+        raise ValueError("Ticker must be 1-10 characters.")
+    if body.provider not in ANALYSIS_PROVIDERS:
+        raise ValueError(
+            f"Unknown provider '{body.provider}'. "
+            f"Choose one of: {', '.join(ANALYSIS_PROVIDERS)}."
+        )
+
+    import analysis_store
+    from orchestrator import run_analysis
+
+    # The caller's own key wins, so a run bills their quota rather than
+    # the server's. Passed explicitly — never via os.environ, which is
+    # shared by every concurrent invocation in this process.
+    keys = auth_db.get_api_keys(user_id)
+    user_key = {
+        "groq": keys["groq_key"],
+        "gemini": keys["gemini_key"],
+        "api": keys["anthropic_key"],
+    }.get(body.provider, "") or None
+
+    # Tag every LLM call in this request with the caller, so the cost
+    # panel can show their own spend rather than everyone's.
+    import cost_tracker as _ct
+    _ct.set_user(user_id)
+
+    # Quota last: everything above is a validation error that costs
+    # nothing to reject, and reporting "out of quota" for a bad provider
+    # or a missing key hides the actual problem.
+    if user_key is None:
+        env_var = {
+            "groq": "GROQ_API_KEY",
+            "gemini": "GEMINI_API_KEY",
+            "api": "ANTHROPIC_API_KEY",
+        }[body.provider]
+        server_has = bool(os.environ.get(env_var)) or (
+            body.provider == "gemini" and bool(os.environ.get("GOOGLE_API_KEY"))
+        )
+        if not server_has:
+            raise HTTPException(
+                400,
+                f"No API key for {body.provider}. Add one on the Account "
+                "page, or pick a provider that has one.",
+            )
+
+    used = _runs_in_last_day(user_id)
+    if used >= MAX_RUNS_PER_DAY:
+        raise HTTPException(
+            429,
+            f"You have used all {MAX_RUNS_PER_DAY} analyses for today. "
+            "The limit resets 24 hours after each run. Adding your own API "
+            "key on the Account page does not change this limit.",
+        )
+
+    _record_run(user_id, ticker)
+    try:
+        run_analysis(
+            ticker=ticker,
+            stream_output=False,   # nothing is reading stdout here
+            llm_provider=body.provider,
+            llm_model=body.model or None,
+            open_browser=False,    # there is no browser on the server
+            api_key=user_key,
+        )
+    except Exception as e:
+        raise HTTPException(502, f"Analysis failed: {e}")
+
+    data = analysis_store.load_analysis(ticker)
+    if data is None:
+        raise HTTPException(502, "Analysis ran but produced no stored result.")
+    data["age_days"] = analysis_store.get_analysis_age_days(ticker)
+    return data
+
+
+@router.get("/report", response_class=HTMLResponse)
+def report(ticker: str = Query(...), _: int = UserId) -> HTMLResponse:
+    """
+    The stored HTML report for a ticker, served verbatim.
+
+    This is the exact markup report_generator produces for a local run —
+    same chart, same tables, same news — rather than a second rendering
+    that would drift from it.
+    """
+    import analysis_store
+    html = analysis_store.load_report_html(ticker)
+    if not html:
+        raise HTTPException(
+            404,
+            f"No stored report for {ticker.upper()}. Analyses run before "
+            "reports were stored have only the summary — run it again.",
+        )
+    return HTMLResponse(content=html)
+
+
+# ── Settings: bring-your-own keys and Telegram alerts ─────────────
+
+
+class SettingsIn(BaseModel):
+    """
+    Absent field = leave the stored value alone.
+    Empty string = clear it.
+
+    Not "" for both. A whitelist that forgets a field would otherwise
+    wipe it while still returning 200 — which is exactly how gemini_key
+    was being discarded.
+    """
+    anthropic_key: str | None = None
+    groq_key: str | None = None
+    gemini_key: str | None = None
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+
+
+class TelegramTestIn(BaseModel):
+    bot_token: str = ""
+    chat_id: str = ""
+
+
+def _mask(secret: str | None) -> str:
+    """Show enough to recognise a key, never enough to use it."""
+    if not secret:
+        return ""
+    return f"…{secret[-4:]}" if len(secret) > 4 else "…"
+
+
+@router.get("/settings")
+def get_settings(user_id: int = UserId) -> dict:
+    """
+    The user's own keys and alert settings.
+
+    Secrets come back MASKED. A settings screen only needs to show
+    whether something is configured; sending the real value back to the
+    browser on every page load would put it in memory, in logs and in
+    any proxy cache for no benefit.
+    """
+    keys = auth_db.get_api_keys(user_id)
+    tg_token, tg_chat = auth_db.get_telegram_credentials(user_id)
+    return {
+        "anthropic_key_set": bool(keys["anthropic_key"]),
+        "anthropic_key_hint": _mask(keys["anthropic_key"]),
+        "groq_key_set": bool(keys["groq_key"]),
+        "groq_key_hint": _mask(keys["groq_key"]),
+        "gemini_key_set": bool(keys["gemini_key"]),
+        "gemini_key_hint": _mask(keys["gemini_key"]),
+        "telegram_configured": bool(tg_token and tg_chat),
+        "telegram_token_hint": _mask(tg_token),
+        "telegram_chat_id": tg_chat or "",
+        # Whether the server has its own fallback keys at all.
+        "server_has_anthropic": bool(os.environ.get("ANTHROPIC_API_KEY")),
+        "server_has_groq": bool(os.environ.get("GROQ_API_KEY")),
+        "server_has_gemini": bool(
+            os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        ),
+    }
+
+
+@router.put("/settings")
+def put_settings(body: SettingsIn, user_id: int = UserId) -> dict:
+    """
+    Save keys and alert settings.
+
+    A field left out is untouched; an explicit empty string clears it.
+    That distinction matters because the read is masked, so the UI can
+    never echo back what is already stored — without it, any request
+    that omitted a field would erase it.
+    """
+    current = auth_db.get_api_keys(user_id)
+
+    def merged(sent: str | None, stored: str) -> str:
+        return stored if sent is None else sent.strip()
+
+    auth_db.set_api_keys(
+        user_id,
+        anthropic_key=merged(body.anthropic_key, current["anthropic_key"]),
+        groq_key=merged(body.groq_key, current["groq_key"]),
+        gemini_key=merged(body.gemini_key, current["gemini_key"]),
+    )
+
+    tg_token, tg_chat = auth_db.get_telegram_credentials(user_id)
+    new_token = merged(body.telegram_bot_token, tg_token or "")
+    new_chat = merged(body.telegram_chat_id, tg_chat or "")
+    if new_token and new_chat:
+        auth_db.set_telegram_credentials(user_id, new_token, new_chat)
+    else:
+        auth_db.clear_telegram_credentials(user_id)
+
+    return get_settings(user_id)
+
+
+@router.post("/telegram-test")
+def telegram_test(body: TelegramTestIn, user_id: int = UserId) -> dict:
+    """
+    Send a test message. Ports the Test button at app.py:316.
+
+    Falls back to the stored credentials so the button works without
+    retyping a token that is already saved.
+    """
+    token = (body.bot_token or "").strip()
+    chat = (body.chat_id or "").strip()
+    if not (token and chat):
+        stored_token, stored_chat = auth_db.get_telegram_credentials(user_id)
+        token = token or (stored_token or "")
+        chat = chat or (stored_chat or "")
+    if not (token and chat):
+        raise HTTPException(400, "Enter a bot token and a chat id first.")
+
+    from alerts.telegram import send_alert
+
+    user = auth_db.get_user_by_id(user_id)
+    result = send_alert(
+        f"✅ Beat the ASPP test message for <b>{user['username'] if user else 'you'}</b>",
+        token=token,
+        chat_id=chat,
+    )
+    if not result.get("success"):
+        raise HTTPException(400, f"Telegram rejected it: {result.get('error')}")
+    return {"ok": True}
+
+
+# ── Favourites grid ───────────────────────────────────────────────
+
+
+@router.get("/favorites-grid")
+def favorites_grid(user_id: int = UserId) -> list[dict]:
+    """
+    Each favourite with its stored verdict and a live price.
+
+    Ports the card grid at app.py:787. Reads the stored analysis rather
+    than running one — the grid must be cheap to open, and a page load
+    that silently spent LLM credits on 23 tickers would be indefensible.
+    Use Scan to refresh.
+    """
+    tickers = auth_db.get_favorites(user_id)
+    if not tickers:
+        return []
+
+    import analysis_store
+
+    prices = fetch_prices(tuple(tickers))
+    stored = {a["ticker"]: a for a in analysis_store.list_all_analyses()}
+
+    out = []
+    for t in tickers:
+        a = stored.get(t)
+        price = prices.get(t, 0.0)
+        row = {
+            "ticker": t,
+            "current_price": price,
+            "verdict": None,
+            "composite_score": None,
+            "analysis_date": None,
+            "age_days": None,
+            "analysed_price": None,
+            "change_since_pct": None,
+            "support_levels": [],
+        }
+        if a:
+            row.update({
+                "verdict": a.get("verdict"),
+                "composite_score": a.get("composite_score"),
+                "analysis_date": a.get("analysis_date"),
+                "age_days": analysis_store.get_analysis_age_days(t),
+                "analysed_price": a.get("current_price"),
+                "support_levels": a.get("support_levels") or [],
+            })
+            # How far the price has moved since the verdict was formed —
+            # the number that says whether it is still worth acting on.
+            was = a.get("current_price") or 0
+            if was and price:
+                row["change_since_pct"] = round((price - was) / was * 100, 2)
+        out.append(row)
+    return out
+
+
+# ── Costs and history ─────────────────────────────────────────────
+
+
+@router.get("/costs")
+def costs(scope: str = Query("me"), user_id: int = UserId) -> dict:
+    """
+    Token and spend totals. Ports the cost panel at app.py:498.
+
+    Defaults to this user's own spend. scope=all shows the whole
+    deployment, which is what the person paying the bill wants to see.
+    """
+    import cost_tracker
+    return cost_tracker.db_stats(None if scope == "all" else user_id)
+
+
+@router.get("/analysis-history")
+def analysis_history(ticker: str = Query(...), _: int = UserId) -> list[dict]:
+    """Every stored run for a ticker, newest first."""
+    import analysis_store
+    return analysis_store.list_history(ticker)
+
+
+@router.get("/analysis-history-entry")
+def analysis_history_entry(entry_id: int = Query(...), _: int = UserId) -> dict:
+    """One historical run. report_html is stripped — fetch it separately."""
+    import analysis_store
+    data = analysis_store.load_history_entry(entry_id)
+    if data is None:
+        raise HTTPException(404, "No such analysis in the history.")
+    data.pop("report_html", None)
+    return data
+
+
+@router.get("/history-report", response_class=HTMLResponse)
+def history_report(entry_id: int = Query(...), _: int = UserId) -> HTMLResponse:
+    """The stored HTML report for one historical run."""
+    import analysis_store
+    data = analysis_store.load_history_entry(entry_id)
+    if data is None or not data.get("report_html"):
+        raise HTTPException(404, "That run has no stored report.")
+    return HTMLResponse(content=data["report_html"])
+
+
+@router.get("/models")
+def models(user_id: int = UserId) -> dict:
+    """
+    Providers, their models, and whether each is actually usable.
+
+    Returned as a list rather than a fixed set so the UI renders whatever
+    exists instead of hardcoding buttons — adding a provider here is the
+    only change needed to surface it.
+
+    Ollama is absent on purpose: it talks to localhost:11434, which does
+    not exist on a serverless host. It stays a local-only option.
+    """
+    keys = auth_db.get_api_keys(user_id)
+    providers = [
+        {
+            "id": "groq",
+            "label": "Groq",
+            "note": "free tier",
+            "models": [
+                "llama-3.3-70b-versatile",
+                "llama-3.1-8b-instant",
+                "openai/gpt-oss-120b",
+                "moonshotai/kimi-k2-instruct",
+            ],
+            "user_key": bool(keys["groq_key"]),
+            "server_key": bool(os.environ.get("GROQ_API_KEY")),
+        },
+        {
+            "id": "gemini",
+            "label": "Gemini",
+            "note": "free tier",
+            "models": [
+                "gemini-2.5-flash",
+                "gemini-2.5-pro",
+                "gemini-2.0-flash",
+            ],
+            "user_key": bool(keys["gemini_key"]),
+            "server_key": bool(
+                os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+            ),
+        },
+        {
+            "id": "api",
+            "label": "Claude",
+            "note": "paid",
+            "models": ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"],
+            "user_key": bool(keys["anthropic_key"]),
+            "server_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
+        },
+    ]
+    for p in providers:
+        p["available"] = p["user_key"] or p["server_key"]
+    return {"providers": providers}
+
+
+app.include_router(router, prefix="/api/py")

@@ -88,7 +88,7 @@ def init_db() -> None:
 
     # Bring-your-own API keys, added after the table shipped.
     # create_all never alters an existing table, so add them explicitly.
-    for col in ("anthropic_key", "groq_key"):
+    for col in ("anthropic_key", "groq_key", "gemini_key"):
         try:
             with eng.begin() as conn:
                 conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} TEXT"))
@@ -594,15 +594,24 @@ def get_api_keys(user_id: int) -> dict:
     """The user's own API keys. Empty strings when unset."""
     with get_engine().begin() as conn:
         row = conn.execute(
-            text("SELECT anthropic_key, groq_key FROM users WHERE id = :id"),
+            text("SELECT anthropic_key, groq_key, gemini_key FROM users WHERE id = :id"),
             {"id": int(user_id)},
         ).first()
     if row is None:
-        return {"anthropic_key": "", "groq_key": ""}
-    return {"anthropic_key": row[0] or "", "groq_key": row[1] or ""}
+        return {"anthropic_key": "", "groq_key": "", "gemini_key": ""}
+    return {
+        "anthropic_key": row[0] or "",
+        "groq_key": row[1] or "",
+        "gemini_key": row[2] or "",
+    }
 
 
-def set_api_keys(user_id: int, anthropic_key: str = "", groq_key: str = "") -> None:
+def set_api_keys(
+    user_id: int,
+    anthropic_key: str = "",
+    groq_key: str = "",
+    gemini_key: str = "",
+) -> None:
     """
     Save (or clear) the user's own API keys.
 
@@ -612,13 +621,19 @@ def set_api_keys(user_id: int, anthropic_key: str = "", groq_key: str = "") -> N
     """
     a = (anthropic_key or "").strip()
     g = (groq_key or "").strip()
+    m = (gemini_key or "").strip()
     if a and len(a) < 20:
         raise ValueError("That does not look like an Anthropic API key.")
     if g and len(g) < 20:
         raise ValueError("That does not look like a Groq API key.")
+    if m and len(m) < 20:
+        raise ValueError("That does not look like a Gemini API key.")
 
     with get_engine().begin() as conn:
         conn.execute(
-            text("UPDATE users SET anthropic_key = :a, groq_key = :g WHERE id = :id"),
-            {"a": a or None, "g": g or None, "id": int(user_id)},
+            text(
+                "UPDATE users SET anthropic_key = :a, groq_key = :g, "
+                "gemini_key = :m WHERE id = :id"
+            ),
+            {"a": a or None, "g": g or None, "m": m or None, "id": int(user_id)},
         )

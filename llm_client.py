@@ -427,6 +427,9 @@ class _GroqMessages:
     # Groq defaults to temperature=1.0 which produces wildly different values per run.
     GROQ_TEMPERATURE = 0.1
     GROQ_SEED = 42                  # reproducibility — same input gives same output
+    # Gemini's OpenAI-compatible layer rejects `seed`; subclasses turn it off.
+    SUPPORTS_SEED = True
+    PROVIDER_LABEL = "Groq"
 
     def __init__(self, client, model: str):
         self._client = client
@@ -468,8 +471,9 @@ class _GroqMessages:
             messages=msgs,
             max_tokens=effective_tokens,
             temperature=self.GROQ_TEMPERATURE,
-            seed=self.GROQ_SEED,
         )
+        if self.SUPPORTS_SEED:
+            kwargs["seed"] = self.GROQ_SEED
         if use_json_mode:
             kwargs["response_format"] = {"type": "json_object"}
 
@@ -637,6 +641,77 @@ class _GroqStream:
 # ── Client classes ─────────────────────────────────────────────────────────
 
 
+class _GeminiMessages(_GroqMessages):
+    """
+    Gemini through its OpenAI-compatible endpoint.
+
+    The call shape is identical to Groq's — chat.completions.create with
+    JSON mode — so the Groq adapter is reused rather than duplicated.
+    Only the limits and the error wording differ:
+
+      - No `seed`: Gemini's compatibility layer rejects the parameter.
+      - A much higher output cap: the 2048 ceiling exists for Groq's
+        6k-tokens/minute free tier, which does not apply here.
+    """
+
+    GROQ_MAX_OUTPUT_TOKENS = 8192
+    GROQ_RETRY_WAIT = 10
+    SUPPORTS_SEED = False
+    PROVIDER_LABEL = "Gemini"
+
+    @staticmethod
+    def _wrap_groq_error(exc: Exception) -> Exception:
+        name = type(exc).__name__
+        msg = str(exc)
+        if "AuthenticationError" in name or "401" in msg or "API_KEY_INVALID" in msg:
+            return ValueError(
+                "Google rejected the Gemini API key.\n"
+                "→ Check it at https://aistudio.google.com/apikey\n"
+                "→ Make sure the Generative Language API is enabled for that project"
+            )
+        if "RateLimitError" in name or "429" in msg:
+            return ConnectionError(
+                "Gemini rate limit reached. Wait a minute and try again, "
+                "or switch provider."
+            )
+        if "NotFoundError" in name or "404" in msg:
+            return ValueError(f"Gemini model not found — check the model name.\n{msg}")
+        if "APIConnectionError" in name or "APITimeoutError" in name:
+            return ConnectionError(f"Cannot reach the Gemini API: {msg}")
+        return exc
+
+
+class GeminiLLMClient:
+    """
+    Google Gemini via the OpenAI-compatible endpoint.
+
+    Uses that endpoint rather than google-genai so the existing
+    OpenAI-shaped adapter works unchanged — one code path to maintain
+    instead of a second bespoke translation layer.
+    """
+
+    BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+    def __init__(self, model: str = "gemini-2.5-flash", api_key: str | None = None):
+        from openai import OpenAI
+
+        api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get(
+            "GOOGLE_API_KEY"
+        )
+        if not api_key:
+            raise ValueError(
+                "GEMINI_API_KEY is not set.\n"
+                "Get a free key at https://aistudio.google.com/apikey, then add it "
+                "on the Account page or to .env as GEMINI_API_KEY=..."
+            )
+        self.model = model
+        self._client = OpenAI(api_key=api_key, base_url=self.BASE_URL)
+        self.messages = _GeminiMessages(self._client, model)
+
+    def get_model_name(self) -> str:
+        return f"Gemini / {self.model}"
+
+
 class GroqLLMClient:
     """
     FREE cloud LLM client backed by Groq API.
@@ -750,6 +825,7 @@ def create_llm_client(provider: str, model: str = None, api_key: str | None = No
     Args:
         provider:  "api"    → Anthropic Claude (requires ANTHROPIC_API_KEY, paid)
                    "groq"   → Groq cloud API   (requires GROQ_API_KEY, FREE)
+                   "gemini" → Google Gemini    (requires GEMINI_API_KEY, free tier)
                    "ollama" → Local Ollama     (requires Ollama running, FREE)
         model:     Override model name for Ollama or Groq
                    Ollama default: "llama3.2"
@@ -768,6 +844,9 @@ def create_llm_client(provider: str, model: str = None, api_key: str | None = No
     if provider == "groq":
         groq_model = model or "llama-3.3-70b-versatile"
         return GroqLLMClient(model=groq_model, api_key=api_key)
+
+    if provider == "gemini":
+        return GeminiLLMClient(model=model or "gemini-2.5-flash", api_key=api_key)
 
     if provider == "ollama":
         ollama_model = model or "llama3.2"
