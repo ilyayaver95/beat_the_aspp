@@ -693,7 +693,14 @@ def analyze(body: AnalyzeIn, user_id: int = UserId) -> dict:
             ticker=ticker,
             stream_output=False,   # nothing is reading stdout here
             llm_provider=body.provider,
-            llm_model=body.model or local_cfg["model"] or None,
+            # The stored local model name applies ONLY to the local
+            # provider. Falling back to it unconditionally sent
+            # "qwen/qwen3.5-9b" to Groq and Gemini, which both 404'd.
+            llm_model=(
+                body.model
+                or (local_cfg["model"] if body.provider == "local" else "")
+                or None
+            ),
             open_browser=False,    # there is no browser on the server
             api_key=user_key,
             base_url=base_url,
