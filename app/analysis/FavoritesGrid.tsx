@@ -13,6 +13,7 @@
  */
 import { useState, useTransition } from "react";
 
+import { QuoteButton } from "@/components/QuoteButton";
 import { currency } from "@/lib/format";
 import { scoreTone, verdictTone } from "@/lib/analysis-types";
 
@@ -239,11 +240,15 @@ export function FavoritesGrid({
                 )}
               </button>
 
+              <div className="absolute top-1.5 right-1.5 flex items-center">
+                <QuoteButton ticker={r.ticker} />
+              </div>
+
               <button
                 type="button"
                 onClick={() => remove(r.ticker)}
                 aria-label={`Remove ${r.ticker} from your watchlist`}
-                className="absolute top-1.5 right-1.5 rounded-full p-1.5 text-ink-600 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-white/8 hover:text-loss focus:opacity-100"
+                className="absolute right-1.5 bottom-1.5 rounded-full p-1.5 text-ink-600 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-white/8 hover:text-loss focus:opacity-100"
               >
                 <svg
                   viewBox="0 0 24 24"

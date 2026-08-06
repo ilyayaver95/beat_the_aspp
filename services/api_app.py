@@ -987,4 +987,23 @@ def models(user_id: int = UserId) -> dict:
     return {"providers": providers}
 
 
+# ── Live quote ────────────────────────────────────────────────────
+
+
+@router.get("/quote")
+def quote(ticker: str = Query(...), _: int = UserId) -> dict:
+    """
+    Everything worth showing about ONE ticker, for the live popup.
+
+    Distinct from /quotes, which returns just the last price for many
+    tickers at once and backs the portfolio snapshot.
+    """
+    from services.quote_service import get_quote
+
+    t = ticker.strip().upper()
+    if not t or len(t) > 12:
+        raise ValueError("Ticker must be 1-12 characters.")
+    return get_quote(t)
+
+
 app.include_router(router, prefix="/api/py")

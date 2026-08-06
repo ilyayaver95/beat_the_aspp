@@ -12,6 +12,7 @@
  * unreadable, and horizontal scrolling to see whether you are up or down
  * is not a design.
  */
+import { QuoteButton } from "@/components/QuoteButton";
 import { currency, percent, pnlClass, pnlIcon, quantity } from "@/lib/format";
 import type { Position } from "@/lib/types";
 
@@ -20,7 +21,10 @@ function Row({ p }: { p: Position }) {
   return (
     <li className="flex items-center justify-between gap-3 px-4 py-3 transition-colors active:bg-white/5">
       <div className="min-w-0">
-        <p className="font-semibold text-ink-100">{p.ticker}</p>
+        <p className="flex items-center gap-1 font-semibold text-ink-100">
+          {p.ticker}
+          <QuoteButton ticker={p.ticker} />
+        </p>
         <p className="tnum mt-0.5 text-[13px] text-ink-500">
           {quantity(p.current_qty)} @ {currency(p.avg_cost_basis)}
         </p>
@@ -97,7 +101,10 @@ export function PositionsTable({
                 className="border-b border-white/5 transition-colors last:border-0 hover:bg-white/4"
               >
                 <td className="px-4 py-2.5 font-semibold text-ink-100">
-                  {p.ticker}
+                  <span className="flex items-center gap-1">
+                    {p.ticker}
+                    <QuoteButton ticker={p.ticker} />
+                  </span>
                 </td>
                 <td className="tnum px-4 py-2.5 text-right text-ink-300">
                   {quantity(p.current_qty)}
