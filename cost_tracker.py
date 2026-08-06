@@ -279,6 +279,19 @@ class UsageTracker:
     # ── Private helpers ────────────────────────────────────────────────
 
     def _load(self, since_ts: Optional[datetime] = None) -> list[dict]:
+        """
+        Usage records, newest-inclusive, in the JSONL record shape.
+
+        Reads the DATABASE first, so the Streamlit panel sees runs made
+        from the deployed app too — the JSONL file only ever holds what
+        this machine did, which made the local and web panels disagree.
+        The file remains the fallback for a local run with no
+        DATABASE_URL configured.
+        """
+        rows = _db_load(since_ts)
+        if rows is not None:
+            return rows
+
         if not os.path.exists(USAGE_LOG_FILE):
             return []
         records = []
@@ -545,3 +558,43 @@ def db_stats(user_id: int | None = None) -> dict:
                  "cost": 0.0, "calls": 0}
         return {"day": empty, "month": dict(empty), "total": dict(empty),
                 "by_model": []}
+
+
+def _db_load(since_ts: "datetime | None" = None) -> "list[dict] | None":
+    """
+    Usage rows from Postgres in the same shape as the JSONL records, so
+    _aggregate and _avg_per_analysis work unchanged.
+
+    Returns None — not [] — when the table cannot be read, so the caller
+    can tell "no database" from "database with nothing in it" and fall
+    back to the file only in the first case.
+
+    Deliberately not user-scoped: the JSONL file never was either, and
+    the person reading this panel is the one paying the bill.
+    """
+    try:
+        from sqlalchemy import text as _t
+        from db import get_engine
+
+        sql = ("SELECT ts, ticker, operation, model, input_tokens, output_tokens,"
+               "       cache_write, cache_read, cost FROM usage_log")
+        params = {}
+        if since_ts is not None:
+            sql += " WHERE ts > :since"
+            params["since"] = since_ts
+
+        with get_engine().begin() as conn:
+            rows = conn.execute(_t(sql), params).all()
+    except Exception:
+        return None
+
+    out = []
+    for ts, tkr, op, mdl, i, o, cw, cr, cost in rows:
+        out.append({
+            "ts": ts.isoformat() if hasattr(ts, "isoformat") else str(ts),
+            "tkr": tkr or "", "op": op or "", "mdl": mdl or "",
+            "in": int(i or 0), "out": int(o or 0),
+            "cw": int(cw or 0), "cr": int(cr or 0),
+            "$": float(cost or 0.0),
+        })
+    return out
