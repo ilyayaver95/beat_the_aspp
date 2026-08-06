@@ -207,6 +207,8 @@ def list_all_analyses() -> list[dict]:
             continue
         results.append({
             "ticker": data.get("ticker", ""),
+            "company_name": (data.get("final", {}).get("company_name")
+                             or data.get("fundamental", {}).get("company_name")),
             "analysis_date": data.get("analysis_date", "Unknown"),
             "verdict": data.get("final", {}).get("verdict", "N/A"),
             "composite_score": data.get("final", {}).get("composite_score"),

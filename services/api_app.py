@@ -903,6 +903,7 @@ def favorites_grid(user_id: int = UserId) -> list[dict]:
         row = {
             "ticker": t,
             "current_price": price,
+            "company_name": None,
             "verdict": None,
             "composite_score": None,
             "analysis_date": None,
@@ -913,6 +914,7 @@ def favorites_grid(user_id: int = UserId) -> list[dict]:
         }
         if a:
             row.update({
+                "company_name": a.get("company_name"),
                 "verdict": a.get("verdict"),
                 "composite_score": a.get("composite_score"),
                 "analysis_date": a.get("analysis_date"),

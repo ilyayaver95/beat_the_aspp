@@ -19,6 +19,7 @@ import { scoreTone, verdictTone } from "@/lib/analysis-types";
 
 export type GridRow = {
   ticker: string;
+  company_name: string | null;
   current_price: number;
   verdict: string | null;
   composite_score: number | null;
@@ -193,7 +194,9 @@ export function FavoritesGrid({
                 className="w-full text-left"
               >
                 <div className="flex items-baseline justify-between gap-1">
-                  <span className="font-semibold text-ink-100">{r.ticker}</span>
+                  <span className="text-[15px] font-semibold tracking-tight text-ink-100">
+                    {r.ticker}
+                  </span>
                   {r.composite_score !== null && (
                     <span
                       className={`tnum text-[13px] font-semibold ${scoreTone(r.composite_score)}`}
@@ -203,7 +206,16 @@ export function FavoritesGrid({
                   )}
                 </div>
 
-                <p className="tnum mt-0.5 text-[13px] text-ink-300">
+                {/* The symbol alone is hard to read across 23 cards —
+                    BE, HIT and ONDS mean little at a glance. */}
+                <p
+                  className="mt-0.5 truncate text-[11px] text-ink-500"
+                  title={r.company_name ?? undefined}
+                >
+                  {r.company_name ?? "\u00a0"}
+                </p>
+
+                <p className="tnum mt-1.5 text-[13px] text-ink-300">
                   {r.current_price > 0 ? (
                     currency(r.current_price)
                   ) : (

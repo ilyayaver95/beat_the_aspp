@@ -174,9 +174,11 @@ def _build_chart(ticker: str, market_data: dict, tech: TechnicalReport) -> str:
     fig = make_subplots(
         rows=2, cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.02,
-        row_heights=[0.72, 0.28],
-        subplot_titles=(f"{ticker} — Daily", "Volume"),
+        vertical_spacing=0.04,
+        row_heights=[0.76, 0.24],
+        # No subplot_titles: plotly renders them as centred headings that
+        # collide with the legend. The ticker is already the report's
+        # heading, and the volume pane is self-evident.
     )
 
     # ── Candlestick ────────────────────────────────────────────────────
@@ -185,10 +187,14 @@ def _build_chart(ticker: str, market_data: dict, tech: TechnicalReport) -> str:
         open=df["Open"], high=df["High"],
         low=df["Low"], close=df["Close"],
         name="OHLC",
-        increasing_line_color="#26a69a",
-        decreasing_line_color="#ef5350",
-        increasing_fillcolor="#26a69a",
-        decreasing_fillcolor="#ef5350",
+        # Hollow up-candles, filled down-candles: the classic convention.
+        # It also stops a long green run reading as a solid block.
+        increasing_line_color="#1a9e74",
+        decreasing_line_color="#ef5a5a",
+        increasing_fillcolor="rgba(26,158,116,0.18)",
+        decreasing_fillcolor="#ef5a5a",
+        line=dict(width=1),
+        whiskerwidth=0.4,
     ), row=1, col=1)
 
     # ── Moving Averages — Micha style: EMA20, EMA50, SMA150 (main) ────
@@ -198,7 +204,7 @@ def _build_chart(ticker: str, market_data: dict, tech: TechnicalReport) -> str:
         fig.add_trace(go.Scatter(
             x=df.index, y=ema20,
             name="EMA 20",
-            line=dict(color="#2196F3", width=1.2),
+            line=dict(color="#3987e5", width=1.4),   # validated categorical blue
             hovertemplate="EMA20: $%{y:.2f}<extra></extra>",
         ), row=1, col=1)
 
@@ -208,7 +214,7 @@ def _build_chart(ticker: str, market_data: dict, tech: TechnicalReport) -> str:
         fig.add_trace(go.Scatter(
             x=df.index, y=ema50,
             name="EMA 50",
-            line=dict(color="#FF9800", width=1.2),
+            line=dict(color="#d95926", width=1.4),   # validated orange
             hovertemplate="EMA50: $%{y:.2f}<extra></extra>",
         ), row=1, col=1)
 
@@ -222,47 +228,82 @@ def _build_chart(ticker: str, market_data: dict, tech: TechnicalReport) -> str:
         fig.add_trace(go.Scatter(
             x=sma150_plot.index, y=sma150_plot,
             name="SMA 150",
-            line=dict(color="#F44336", width=2.0),
+            line=dict(color="#c8cfdd", width=2),   # reference line: calm but thickest
             hovertemplate="SMA150: $%{y:.2f}<extra></extra>",
         ), row=1, col=1)
 
     # ── Key Support/Resistance — max 1-2 clean white horizontal lines ─
-    # Only show the primary (nearest) support and resistance
-    if support:
-        level = support[0]
+    lo, hi = float(df["Low"].min()), float(df["High"].max())
+    span = (hi - lo) or 1.0
+
+    # Every price marker — support, resistance, buy zone, sell zone — is
+    # tagged on the price axis rather than inside the plot. In-plot labels
+    # collided with the candles and with the swing-pivot numbers at report
+    # width; on the axis they cannot collide with the data at all, and it
+    # is where a trader already looks for a level.
+    #
+    # The tag is drawn on an opaque pill so it covers the gridline tick
+    # behind it, and levels closer together than 1.2% of the range collapse
+    # to one tag — a buy zone that equals the support level is one fact.
+    tagged: list[float] = []
+
+    def _tag(price: float, color: str, bg: str) -> bool:
+        if any(abs(price - t) < span * 0.012 for t in tagged):
+            return False
+        tagged.append(price)
+        fig.add_annotation(
+            x=1, xref="x domain", y=price,
+            text=f"{price:,.2f}",
+            xanchor="left", yanchor="middle",
+            font=dict(color=color, size=10,
+                      family="system-ui, -apple-system, sans-serif"),
+            showarrow=False, xshift=6,
+            bgcolor=bg, borderpad=3,
+            row=1, col=1,
+        )
+        return True
+
+    # ── Buy / sell zones ──────────────────────────────────────────────
+    # A zone is a region, so it is drawn as a band. ATR sets the half-width
+    # when it is available, so the band reflects the stock's own volatility
+    # rather than a fixed percentage.
+    half = float(atr_val) * 0.5 if (atr_val := (market_data.get("atr") or {}).get("current")) \
+        else span * 0.012
+
+    def _zone(price: float, rgb: str) -> None:
+        fig.add_hrect(
+            y0=price - half, y1=price + half,
+            fillcolor=f"rgba({rgb},0.13)", line_width=0,
+            layer="below", row=1, col=1,
+        )
+        _tag(price, "#0b0f1c", f"rgb({rgb})")
+
+    buy_zone = tech.buy_zone
+    if buy_zone and lo * 0.8 < buy_zone < hi:
+        _zone(buy_zone, "26,158,116")
+
+    sell_zone = tech.sell_zone
+    if sell_zone and lo < sell_zone < hi * 1.2:
+        _zone(sell_zone, "239,90,90")
+
+    # ── Primary support / resistance ──────────────────────────────────
+    # Only the nearest of each: a chart ruled with six levels tells you
+    # nothing about which one matters.
+    def _level(price: float) -> None:
+        if not _tag(price, "#e6ebf5", "#232c42"):
+            return   # a zone already marks this price
         fig.add_shape(
             type="line",
             x0=df.index[0], x1=df.index[-1],
-            y0=level, y1=level,
-            line=dict(color="rgba(255,255,255,0.5)", width=1, dash="solid"),
+            y0=price, y1=price,
+            line=dict(color="rgba(255,255,255,0.30)", width=1, dash="dot"),
             layer="below", row=1, col=1,
-        )
-        fig.add_annotation(
-            x=df.index[-1], y=level,
-            text=f"${level:.2f}",
-            xanchor="left", yanchor="middle",
-            font=dict(color="rgba(255,255,255,0.7)", size=9),
-            showarrow=False, xshift=5,
-            row=1, col=1,
         )
 
+    if support:
+        _level(support[0])
     if resistance:
-        level = resistance[0]
-        fig.add_shape(
-            type="line",
-            x0=df.index[0], x1=df.index[-1],
-            y0=level, y1=level,
-            line=dict(color="rgba(255,255,255,0.5)", width=1, dash="solid"),
-            layer="below", row=1, col=1,
-        )
-        fig.add_annotation(
-            x=df.index[-1], y=level,
-            text=f"${level:.2f}",
-            xanchor="left", yanchor="middle",
-            font=dict(color="rgba(255,255,255,0.7)", size=9),
-            showarrow=False, xshift=5,
-            row=1, col=1,
-        )
+        _level(resistance[0])
 
     # ── Swing high/low price annotations (Micha style pivot labels) ───
     swing_annotations = market_data.get("swing_annotations", [])
@@ -281,46 +322,13 @@ def _build_chart(ticker: str, market_data: dict, tech: TechnicalReport) -> str:
                 xanchor="center",
                 yanchor="bottom" if is_high else "top",
                 yshift=8 if is_high else -8,
-                font=dict(color="rgba(255,255,255,0.8)", size=9),
+                font=dict(color="rgba(255,255,255,0.62)", size=9,
+                          family="system-ui, -apple-system, sans-serif"),
                 showarrow=False,
                 row=1, col=1,
             )
         except Exception:
             pass
-
-    # ── Buy Zone marker ───────────────────────────────────────────────
-    buy_zone = tech.buy_zone
-    if buy_zone and buy_zone < float(df["High"].max()) and buy_zone > float(df["Low"].min()) * 0.8:
-        fig.add_annotation(
-            x=df.index[len(df) * 3 // 4],
-            y=buy_zone,
-            text=f"BUY ZONE ${buy_zone:.2f}",
-            xanchor="center", yanchor="top",
-            font=dict(color="#00E676", size=10, family="Segoe UI"),
-            showarrow=True,
-            arrowhead=3, arrowcolor="#00E676", arrowwidth=1.5,
-            ax=0, ay=25,
-            bgcolor="rgba(0,230,118,0.15)",
-            bordercolor="#00E676", borderwidth=1, borderpad=4,
-            row=1, col=1,
-        )
-
-    # ── Sell Zone marker ──────────────────────────────────────────────
-    sell_zone = tech.sell_zone
-    if sell_zone and sell_zone > float(df["Low"].min()) and sell_zone < float(df["High"].max()) * 1.2:
-        fig.add_annotation(
-            x=df.index[len(df) * 3 // 4],
-            y=sell_zone,
-            text=f"SELL ZONE ${sell_zone:.2f}",
-            xanchor="center", yanchor="bottom",
-            font=dict(color="#FF5252", size=10, family="Segoe UI"),
-            showarrow=True,
-            arrowhead=3, arrowcolor="#FF5252", arrowwidth=1.5,
-            ax=0, ay=-25,
-            bgcolor="rgba(255,82,82,0.15)",
-            bordercolor="#FF5252", borderwidth=1, borderpad=4,
-            row=1, col=1,
-        )
 
     # ── Info overlay — top left (Micha style) ─────────────────────────
     atr = market_data.get("atr", {})
@@ -361,21 +369,24 @@ def _build_chart(ticker: str, market_data: dict, tech: TechnicalReport) -> str:
         xref="paper", yref="paper",
         text="<br>".join(info_lines),
         xanchor="left", yanchor="top",
-        font=dict(color="#e0e0e0", size=10, family="Segoe UI"),
+        font=dict(color="#c2cadb", size=11,
+                  family="system-ui, -apple-system, 'Segoe UI', sans-serif"),
         showarrow=False,
-        bgcolor="rgba(0,0,0,0.6)",
-        bordercolor="rgba(255,255,255,0.1)",
-        borderwidth=1, borderpad=8,
+        bgcolor="rgba(7,10,20,0.82)",
+        bordercolor="rgba(255,255,255,0.10)",
+        borderwidth=1, borderpad=10,
         align="left",
     )
 
     # ── Volume bars ────────────────────────────────────────────────────
-    colors = ["#26a69a" if c >= o else "#ef5350"
+    colors = ["rgba(26,158,116,0.62)" if c >= o else "rgba(239,90,90,0.55)"
               for c, o in zip(df["Close"], df["Open"])]
     fig.add_trace(go.Bar(
         x=df.index, y=df["Volume"],
         name="Volume", marker_color=colors,
-        opacity=0.7, showlegend=False,
+        marker_line_width=0,
+        showlegend=False,
+        hovertemplate="Vol %{y:,.0f}<extra></extra>",
     ), row=2, col=1)
 
     # ── 50-day average volume line on volume subplot ──────────────────
@@ -392,24 +403,55 @@ def _build_chart(ticker: str, market_data: dict, tech: TechnicalReport) -> str:
     # ── Layout — clean dark theme ─────────────────────────────────────
     fig.update_layout(
         template="plotly_dark",
-        paper_bgcolor="#1a1a2e",
-        plot_bgcolor="#16213e",
-        font=dict(color="#e0e0e0", family="Segoe UI"),
-        height=600,
+        # One flat surface rather than a lighter plot area inset in a
+        # darker card — the inset frame added a border with no meaning.
+        paper_bgcolor="#0b0f1c",
+        plot_bgcolor="#0b0f1c",
+        font=dict(color="#c2cadb", size=12,
+                  family="system-ui, -apple-system, 'Segoe UI', sans-serif"),
+        height=620,
         autosize=True,
-        margin=dict(l=20, r=60, t=40, b=20),
+        margin=dict(l=8, r=92, t=54, b=16),
         legend=dict(
             orientation="h",
-            yanchor="bottom", y=1.02,
+            yanchor="bottom", y=1.015,
             xanchor="right", x=1,
-            bgcolor="rgba(0,0,0,0.3)",
-            font=dict(size=10),
+            bgcolor="rgba(0,0,0,0)",   # the surface already separates it
+            font=dict(size=11, color="#96a1ba"),
+            itemsizing="constant",
         ),
         xaxis_rangeslider_visible=False,
         hovermode="x unified",
+        hoverlabel=dict(
+            bgcolor="#151d31",
+            bordercolor="rgba(255,255,255,0.14)",
+            font=dict(color="#f2f5fb", size=12,
+                      family="system-ui, -apple-system, sans-serif"),
+        ),
+        dragmode="pan",
     )
-    fig.update_xaxes(gridcolor="#2a2a4a", showgrid=True, tickformat="%b '%y")
-    fig.update_yaxes(gridcolor="#2a2a4a", showgrid=True, tickprefix="$")
+
+    # Vertical gridlines carry no information on a price chart and
+    # compete with the candles; only the horizontal price levels stay,
+    # as hairlines.
+    fig.update_xaxes(
+        showgrid=False,
+        showline=True, linecolor="rgba(255,255,255,0.10)",
+        ticks="outside", ticklen=4, tickcolor="rgba(255,255,255,0.10)",
+        tickfont=dict(size=11, color="#8b93a7"),
+        tickformat="%b %Y",
+        showspikes=True, spikemode="across", spikesnap="cursor",
+        spikecolor="rgba(255,255,255,0.22)", spikethickness=1, spikedash="dot",
+    )
+    fig.update_yaxes(
+        gridcolor="rgba(255,255,255,0.055)", showgrid=True, zeroline=False,
+        showline=False,
+        tickfont=dict(size=11, color="#8b93a7"),
+        tickprefix="$", side="right",   # price on the right, as traders read it
+    )
+    # The volume pane needs far less furniture than the price pane.
+    fig.update_yaxes(row=2, col=1, showgrid=False, tickprefix="",
+                     tickformat="~s", tickfont=dict(size=10, color="#6b7793"))
 
     return fig.to_html(full_html=False, include_plotlyjs='cdn', config={"responsive": True})
 
