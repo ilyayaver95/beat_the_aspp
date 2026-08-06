@@ -25,6 +25,8 @@ export type Settings = {
   server_has_anthropic: boolean;
   server_has_groq: boolean;
   server_has_gemini: boolean;
+  local_base_url: string;
+  local_model: string;
 };
 
 const field =
@@ -61,6 +63,8 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
   const [anthropic, setAnthropic] = useState("");
   const [groq, setGroq] = useState("");
   const [gemini, setGemini] = useState("");
+  const [localUrl, setLocalUrl] = useState(initial?.local_base_url ?? "");
+  const [localModel, setLocalModel] = useState(initial?.local_model ?? "");
   const [tgToken, setTgToken] = useState("");
   const [tgChat, setTgChat] = useState(initial?.telegram_chat_id ?? "");
   // Keys the user asked to remove; sent as "" so the server clears them.
@@ -92,6 +96,10 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
           // The chat id is visible and editable, so its current value is
           // always authoritative.
           telegram_chat_id: tgChat,
+          // Endpoint and model are plain config, always shown, so the
+          // current field value is always authoritative.
+          local_base_url: localUrl,
+          local_model: localModel,
         };
         if (anthropic.trim()) payload.anthropic_key = anthropic.trim();
         if (groq.trim()) payload.groq_key = groq.trim();
@@ -281,6 +289,73 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
               className={field}
             />
           </div>
+        </div>
+      </section>
+
+      {/* ── Self-hosted model ─────────────────────────────────── */}
+      <section className="rounded-2xl border border-white/8 bg-ink-900 p-5">
+        <h2 className="text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+          Local model{" "}
+          {settings?.local_base_url && (
+            <span className="text-gain normal-case">· configured</span>
+          )}
+        </h2>
+        <p className="mt-1.5 mb-4 text-[13px] leading-relaxed text-ink-500">
+          Any OpenAI-compatible server you run yourself — Bionic, LM Studio,
+          llama.cpp, Ollama. Nothing leaves your machine and there is no API
+          cost.
+        </p>
+
+        <div className="space-y-3">
+          <div>
+            <label className={label} htmlFor="localurl">
+              Endpoint
+            </label>
+            <input
+              id="localurl"
+              value={localUrl}
+              onChange={(e) => setLocalUrl(e.target.value)}
+              placeholder="http://localhost:1234/v1"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoComplete="off"
+              data-1p-ignore
+              className={field}
+            />
+            <p className="mt-1.5 text-[12px] text-ink-500">
+              Include /v1. Find it in the app&apos;s server or API settings.
+            </p>
+          </div>
+
+          <div>
+            <label className={label} htmlFor="localmodel">
+              Model name
+            </label>
+            <input
+              id="localmodel"
+              value={localModel}
+              onChange={(e) => setLocalModel(e.target.value)}
+              placeholder="qwen3.5"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoComplete="off"
+              data-1p-ignore
+              className={field}
+            />
+            <p className="mt-1.5 text-[12px] text-ink-500">
+              Exactly as the server reports it at /v1/models.
+            </p>
+          </div>
+
+          <p className="rounded-xl border border-amber-400/20 bg-amber-400/8 px-3 py-2.5 text-[12px] leading-relaxed text-amber-200/90">
+            A <strong>localhost</strong> address only works when you run the
+            Streamlit app on the same machine as the model. This deployed app
+            runs on Vercel&apos;s servers and cannot reach your device — for
+            that it needs a publicly reachable URL, e.g. from a tunnel.
+          </p>
         </div>
       </section>
 

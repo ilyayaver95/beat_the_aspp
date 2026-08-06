@@ -532,7 +532,7 @@ def trade_picture(ticker: str = Query(...), user_id: int = UserId) -> dict:
 
 # Providers this deployment can run. Ollama is absent deliberately: it
 # needs localhost:11434, which does not exist on a serverless host.
-ANALYSIS_PROVIDERS = ("groq", "gemini", "api")
+ANALYSIS_PROVIDERS = ("groq", "gemini", "api", "local")
 
 
 class AnalyzeIn(BaseModel):
@@ -636,6 +636,24 @@ def analyze(body: AnalyzeIn, user_id: int = UserId) -> dict:
         "api": keys["anthropic_key"],
     }.get(body.provider, "") or None
 
+    # A self-hosted endpoint is fetched BY THE SERVER. On a deployment
+    # with open registration that is a request-forgery vector: whatever
+    # the server can reach, a signed-in user can point this at. The URL
+    # is restricted to http/https in auth_db; a hardened deployment
+    # should also block private ranges, or drop this provider entirely.
+    local_cfg = auth_db.get_local_llm(user_id)
+    base_url = None
+    if body.provider == "local":
+        base_url = local_cfg["base_url"] or os.environ.get("LOCAL_LLM_BASE_URL")
+        if not base_url:
+            raise HTTPException(
+                400,
+                "No local model endpoint set. Add one on the Account page, "
+                "e.g. http://localhost:1234/v1",
+            )
+        if not body.model and not local_cfg["model"]:
+            raise HTTPException(400, "Set the local model name on the Account page.")
+
     # Tag every LLM call in this request with the caller, so the cost
     # panel can show their own spend rather than everyone's.
     import cost_tracker as _ct
@@ -644,7 +662,7 @@ def analyze(body: AnalyzeIn, user_id: int = UserId) -> dict:
     # Quota last: everything above is a validation error that costs
     # nothing to reject, and reporting "out of quota" for a bad provider
     # or a missing key hides the actual problem.
-    if user_key is None:
+    if user_key is None and body.provider != "local":
         env_var = {
             "groq": "GROQ_API_KEY",
             "gemini": "GEMINI_API_KEY",
@@ -675,9 +693,10 @@ def analyze(body: AnalyzeIn, user_id: int = UserId) -> dict:
             ticker=ticker,
             stream_output=False,   # nothing is reading stdout here
             llm_provider=body.provider,
-            llm_model=body.model or None,
+            llm_model=body.model or local_cfg["model"] or None,
             open_browser=False,    # there is no browser on the server
             api_key=user_key,
+            base_url=base_url,
         )
     except Exception as e:
         raise HTTPException(502, f"Analysis failed: {e}")
@@ -726,6 +745,8 @@ class SettingsIn(BaseModel):
     gemini_key: str | None = None
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
+    local_base_url: str | None = None
+    local_model: str | None = None
 
 
 class TelegramTestIn(BaseModel):
@@ -752,7 +773,12 @@ def get_settings(user_id: int = UserId) -> dict:
     """
     keys = auth_db.get_api_keys(user_id)
     tg_token, tg_chat = auth_db.get_telegram_credentials(user_id)
+    local = auth_db.get_local_llm(user_id)
     return {
+        # Not masked: an endpoint is configuration, not a secret, and it
+        # has to be visible to be corrected.
+        "local_base_url": local["base_url"],
+        "local_model": local["model"],
         "anthropic_key_set": bool(keys["anthropic_key"]),
         "anthropic_key_hint": _mask(keys["anthropic_key"]),
         "groq_key_set": bool(keys["groq_key"]),
@@ -791,6 +817,13 @@ def put_settings(body: SettingsIn, user_id: int = UserId) -> dict:
         anthropic_key=merged(body.anthropic_key, current["anthropic_key"]),
         groq_key=merged(body.groq_key, current["groq_key"]),
         gemini_key=merged(body.gemini_key, current["gemini_key"]),
+    )
+
+    local = auth_db.get_local_llm(user_id)
+    auth_db.set_local_llm(
+        user_id,
+        base_url=merged(body.local_base_url, local["base_url"]),
+        model=merged(body.local_model, local["model"]),
     )
 
     tg_token, tg_chat = auth_db.get_telegram_credentials(user_id)
@@ -982,6 +1015,16 @@ def models(user_id: int = UserId) -> dict:
             "server_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
         },
     ]
+    local = auth_db.get_local_llm(user_id)
+    providers.append({
+        "id": "local",
+        "label": "Local",
+        "note": local["model"] or "self-hosted",
+        "models": [local["model"]] if local["model"] else [],
+        "user_key": bool(local["base_url"]),
+        "server_key": bool(os.environ.get("LOCAL_LLM_BASE_URL")),
+    })
+
     for p in providers:
         p["available"] = p["user_key"] or p["server_key"]
     return {"providers": providers}

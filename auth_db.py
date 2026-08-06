@@ -88,7 +88,8 @@ def init_db() -> None:
 
     # Bring-your-own API keys, added after the table shipped.
     # create_all never alters an existing table, so add them explicitly.
-    for col in ("anthropic_key", "groq_key", "gemini_key"):
+    for col in ("anthropic_key", "groq_key", "gemini_key",
+                "local_base_url", "local_model"):
         try:
             with eng.begin() as conn:
                 conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} TEXT"))
@@ -636,4 +637,47 @@ def set_api_keys(
                 "gemini_key = :m WHERE id = :id"
             ),
             {"a": a or None, "g": g or None, "m": m or None, "id": int(user_id)},
+        )
+
+
+# ── Self-hosted model endpoint ────────────────────────────────────
+
+
+def get_local_llm(user_id: int) -> dict:
+    """The user's own OpenAI-compatible endpoint, if they set one."""
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT local_base_url, local_model FROM users WHERE id = :id"),
+            {"id": int(user_id)},
+        ).first()
+    if row is None:
+        return {"base_url": "", "model": ""}
+    return {"base_url": row[0] or "", "model": row[1] or ""}
+
+
+def set_local_llm(user_id: int, base_url: str = "", model: str = "") -> None:
+    """
+    Save (or clear) the endpoint.
+
+    Only http/https are accepted. This URL is fetched BY THE SERVER, so
+    an arbitrary scheme would let a signed-in user aim it at things the
+    server can reach — file://, or a cloud metadata service. That risk
+    does not disappear with this check; see the note in api_app.
+    """
+    url = (base_url or "").strip().rstrip("/")
+    model = (model or "").strip()[:96]
+
+    if url:
+        if not (url.startswith("http://") or url.startswith("https://")):
+            raise ValueError("The endpoint must start with http:// or https://")
+        if len(url) > 300:
+            raise ValueError("That endpoint URL is too long.")
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE users SET local_base_url = :u, local_model = :m "
+                "WHERE id = :id"
+            ),
+            {"u": url or None, "m": model or None, "id": int(user_id)},
         )

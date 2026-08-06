@@ -681,6 +681,86 @@ class _GeminiMessages(_GroqMessages):
         return exc
 
 
+class _LocalMessages(_GeminiMessages):
+    """
+    A self-hosted OpenAI-compatible server (Bionic, LM Studio,
+    llama.cpp, vLLM, Ollama's /v1 endpoint).
+
+    Inherits the Gemini adapter because the constraints match: no seed,
+    and JSON mode via response_format. Retries are short — a local
+    server that is down fails immediately rather than being rate-limited,
+    so waiting is pointless.
+    """
+
+    GROQ_MAX_OUTPUT_TOKENS = 4096
+    GROQ_MAX_RETRIES = 2
+    GROQ_RETRY_WAIT = 3
+    PROVIDER_LABEL = "Local"
+
+    @staticmethod
+    def _wrap_groq_error(exc: Exception) -> Exception:
+        name = type(exc).__name__
+        msg = str(exc)
+        if "APIConnectionError" in name or "APITimeoutError" in name or "Connection" in name:
+            return ConnectionError(
+                "Could not reach the local model server.\n"
+                "→ Is the app running and its server switched on?\n"
+                "→ Check the base URL on the Account page\n"
+                "→ A server on your own device is NOT reachable from the "
+                "deployed app — run Streamlit locally, or expose it with a "
+                "tunnel and use that public URL"
+            )
+        if "NotFoundError" in name or "404" in msg:
+            return ValueError(
+                f"The server did not recognise that model name.\n{msg}"
+            )
+        if "AuthenticationError" in name or "401" in msg:
+            return ValueError("The local server rejected the API key.")
+        return exc
+
+
+class LocalLLMClient:
+    """
+    Any OpenAI-compatible endpoint you host yourself.
+
+    Deliberately generic rather than named for one app: Bionic, LM
+    Studio, llama.cpp's server, vLLM and Ollama all speak the same
+    /v1/chat/completions dialect, so one client covers them.
+
+    base_url should include /v1 — e.g. http://localhost:1234/v1
+    """
+
+    def __init__(
+        self,
+        model: str = "qwen3.5",
+        base_url: str | None = None,
+        api_key: str | None = None,
+    ):
+        from openai import OpenAI
+
+        base_url = (base_url or os.environ.get("LOCAL_LLM_BASE_URL") or "").strip()
+        if not base_url:
+            raise ValueError(
+                "No local model endpoint configured.\n"
+                "Set it on the Account page, e.g. http://localhost:1234/v1"
+            )
+        if not base_url.rstrip("/").endswith("/v1"):
+            base_url = base_url.rstrip("/") + "/v1"
+
+        self.model = model
+        self._base_url = base_url
+        # Most local servers ignore the key but the SDK requires one.
+        self._client = OpenAI(
+            api_key=api_key or "not-needed",
+            base_url=base_url,
+            timeout=120.0,
+        )
+        self.messages = _LocalMessages(self._client, model)
+
+    def get_model_name(self) -> str:
+        return f"Local / {self.model}"
+
+
 class GeminiLLMClient:
     """
     Google Gemini via the OpenAI-compatible endpoint.
@@ -818,7 +898,12 @@ def get_available_ollama_models(base_url: str = "http://localhost:11434") -> lis
         return []
 
 
-def create_llm_client(provider: str, model: str = None, api_key: str | None = None):
+def create_llm_client(
+    provider: str,
+    model: str = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+):
     """
     Create the appropriate LLM client.
 
@@ -826,6 +911,8 @@ def create_llm_client(provider: str, model: str = None, api_key: str | None = No
         provider:  "api"    → Anthropic Claude (requires ANTHROPIC_API_KEY, paid)
                    "groq"   → Groq cloud API   (requires GROQ_API_KEY, FREE)
                    "gemini" → Google Gemini    (requires GEMINI_API_KEY, free tier)
+                   "local"  → any OpenAI-compatible server you host
+                              (Bionic, LM Studio, llama.cpp, vLLM)
                    "ollama" → Local Ollama     (requires Ollama running, FREE)
         model:     Override model name for Ollama or Groq
                    Ollama default: "llama3.2"
@@ -847,6 +934,11 @@ def create_llm_client(provider: str, model: str = None, api_key: str | None = No
 
     if provider == "gemini":
         return GeminiLLMClient(model=model or "gemini-2.5-flash", api_key=api_key)
+
+    if provider == "local":
+        return LocalLLMClient(
+            model=model or "qwen3.5", base_url=base_url, api_key=api_key
+        )
 
     if provider == "ollama":
         ollama_model = model or "llama3.2"

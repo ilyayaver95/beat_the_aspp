@@ -54,6 +54,7 @@ def run_analysis(
     progress_callback=None,
     open_browser: bool = True,
     api_key: str | None = None,
+    base_url: str | None = None,
 ) -> FinalReport:
     """
     Main orchestration function. Runs all 3 agents in parallel,
@@ -73,7 +74,9 @@ def run_analysis(
     Returns:
         FinalReport — the complete analyst verdict
     """
-    client = create_llm_client(llm_provider, llm_model, api_key=api_key)
+    client = create_llm_client(
+        llm_provider, llm_model, api_key=api_key, base_url=base_url
+    )
 
     # Register progress callback for this thread so llm_client retries surface live.
     if progress_callback is not None:
