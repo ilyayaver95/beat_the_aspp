@@ -147,7 +147,8 @@ def get_saved_reports(ticker: str) -> list[tuple[str, str]]:
 
 
 def run_analysis_cached(ticker: str, provider: str, model: str,
-                        period: str = "1y", progress_callback=None) -> tuple:
+                        period: str = "1y", progress_callback=None,
+                        base_url: str | None = None) -> tuple:
     """Run the full analysis and return (FinalReport, html_path)."""
     from orchestrator import run_analysis
     report = run_analysis(
@@ -155,9 +156,11 @@ def run_analysis_cached(ticker: str, provider: str, model: str,
         period=period,
         stream_output=False,
         llm_provider=provider,
-        llm_model=model if provider in ("ollama", "groq") else None,
+        # "api" is the only provider whose model is fixed by the client.
+        llm_model=model if provider != "api" else None,
         progress_callback=progress_callback,
         open_browser=False,  # Streamlit renders the HTML inline; no popup tabs.
+        base_url=base_url,
     )
     date_str = datetime.now().strftime("%Y-%m-%d")
     pattern = f"reports/{ticker}_{date_str}.html"
@@ -852,6 +855,7 @@ def _run_analyses_for_grid(fav_tickers: list[str], provider: str, model: str) ->
                 run_analysis_cached(
                     tkr, provider, model,
                     progress_callback=_cb,
+                    base_url=st.session_state.get("last_used_base_url"),
                 )
                 st.write(f"✅ {tkr} done")
             except Exception as e:
@@ -911,20 +915,26 @@ with col1:
 with col2:
     provider_choice = st.radio(
         "**LLM Provider**",
-        ["🟡 Groq API (free)", "🔵 Anthropic API (paid)", "🟢 Local Ollama (free)"],
+        [
+            "🟡 Groq API (free)",
+            "🟣 Gemini API (free)",
+            "🔵 Anthropic API (paid)",
+            "🟠 Local server (free)",
+            "🟢 Local Ollama (free)",
+        ],
         horizontal=True,
         help=(
-            "Groq: FREE, built-in, no key needed  |  "
-            "Anthropic: highest quality, requires your own API key  |  "
-            "Ollama: free local, requires Ollama installed and running"
+            "Groq / Gemini: free tiers, need a key  |  "
+            "Anthropic: highest quality, paid  |  "
+            "Local server: any OpenAI-compatible app you run yourself "
+            "(Bionic, LM Studio, llama.cpp)  |  "
+            "Ollama: free local, requires Ollama running"
         ),
     )
-    if provider_choice.startswith("🟡"):
-        provider = "groq"
-    elif provider_choice.startswith("🔵"):
-        provider = "api"
-    else:
-        provider = "ollama"
+    provider = {
+        "🟡": "groq", "🟣": "gemini", "🔵": "api",
+        "🟠": "local", "🟢": "ollama",
+    }[provider_choice[0]]
 
 with col3:
     if provider == "ollama":
@@ -943,6 +953,36 @@ with col3:
                 value="llama3.2",
                 help="Start Ollama and pull a model: ollama pull llama3.2",
             )
+    elif provider == "local":
+        # Endpoint and model are stored on the account, so the same
+        # settings are used here and in the web app.
+        _local = auth_db.get_local_llm(_USER_ID)
+        local_url = st.text_input(
+            "**Endpoint**",
+            value=_local["base_url"] or "http://localhost:1234/v1",
+            help="Your server's OpenAI-compatible URL, including /v1",
+            key="local_llm_url",
+        )
+        ollama_model = st.text_input(
+            "**Model**",
+            value=_local["model"] or "qwen3.5",
+            help="Exactly as the server reports it at /v1/models",
+            key="local_llm_model",
+        )
+        if (local_url or "").strip() != (_local["base_url"] or "") or \
+           (ollama_model or "").strip() != (_local["model"] or ""):
+            try:
+                auth_db.set_local_llm(_USER_ID, local_url, ollama_model)
+            except ValueError as e:
+                st.error(str(e))
+
+    elif provider == "gemini":
+        ollama_model = st.selectbox(
+            "**Gemini Model**",
+            options=["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+            help="Flash is fast and free-tier friendly; Pro reasons better.",
+        )
+
     elif provider == "groq":
         ollama_model = st.selectbox(
             "**Groq Model**",
@@ -966,6 +1006,9 @@ with col3:
 # (which fires before the picker on the next rerun) can use it.
 st.session_state["last_used_provider"] = provider
 st.session_state["last_used_model"] = ollama_model
+st.session_state["last_used_base_url"] = (
+    st.session_state.get("local_llm_url") if provider == "local" else None
+)
 
 # ── Action buttons ─────────────────────────────────────────────────
 # Detect saved reports for the current ticker so we can show the View button.
@@ -1263,6 +1306,7 @@ if run_clicked and ticker:
             report, html_path = run_analysis_cached(
                 ticker, provider, ollama_model,
                 progress_callback=_progress_cb,
+                base_url=st.session_state.get("last_used_base_url"),
             )
             # Capture per-run cost delta (only for paid Anthropic calls)
             _post_stats = _cost_tracker.get_session_stats()
