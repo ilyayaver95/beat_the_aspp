@@ -39,9 +39,12 @@ INSTALL OLLAMA (if using --llm ollama):
 
 import json
 import os
-import requests
 import threading
+import time
+from collections import deque
 from typing import Type
+
+import requests
 
 # ── Live progress callback (thread-local) ──────────────────────────────────
 # The Streamlit app sets a callback so retry/error events surface in the UI
@@ -208,6 +211,71 @@ def _clean_ollama_response(data: dict, model_class) -> dict:
             cleaned[field_name] = val
 
     return cleaned
+
+
+# ── Outbound request pacing ────────────────────────────────────────────────
+
+
+class _RateLimiter:
+    """
+    A process-wide sliding-window limiter on outbound requests.
+
+    Retrying after a 429 is reactive: the request is already spent and the
+    quota window is already tripped. This paces requests BEFORE they are
+    sent, so a scan stays under the ceiling instead of discovering it.
+
+    A sliding window rather than a fixed one: a provider that allows N per
+    minute means any 60-second span, so resetting a counter on the minute
+    boundary would let 2N through across the seam.
+
+    Buckets are keyed per provider, since the quota is per API key and
+    Groq's ceiling has nothing to do with Gemini's.
+
+    SCOPE: one process. Local runs and a warm Vercel instance share a
+    bucket; separate instances do not, so this reduces 429s rather than
+    making them impossible — the retry path stays as the backstop.
+    """
+
+    def __init__(self) -> None:
+        self._buckets: dict[str, deque] = {}
+        self._lock = threading.Lock()
+
+    def acquire(self, key: str, rpm: int) -> float:
+        """
+        Block until sending is within budget. Returns seconds waited.
+
+        rpm <= 0 disables the limiter, which is how every provider without
+        a per-minute ceiling opts out.
+        """
+        if rpm <= 0:
+            return 0.0
+
+        waited = 0.0
+        while True:
+            with self._lock:
+                bucket = self._buckets.setdefault(key, deque())
+                now = time.monotonic()
+                while bucket and now - bucket[0] >= 60.0:
+                    bucket.popleft()
+                if len(bucket) < rpm:
+                    bucket.append(now)
+                    return waited
+                # Sending now would exceed the window; the budget frees up
+                # when the oldest request ages out of it.
+                sleep_for = 60.0 - (now - bucket[0]) + 0.05
+            # Sleep OUTSIDE the lock, or every other thread blocks behind
+            # this one instead of proceeding when its own budget allows.
+            if waited == 0.0:
+                _emit_progress(
+                    "info",
+                    f"Pacing {key} to {rpm} requests/min — "
+                    f"waiting {sleep_for:.0f}s to stay under the free-tier limit",
+                )
+            time.sleep(sleep_for)
+            waited += sleep_for
+
+
+_RATE_LIMITER = _RateLimiter()
 
 
 # ── Ollama implementation ───────────────────────────────────────────────────
@@ -430,6 +498,32 @@ class _GroqMessages:
     # Gemini's OpenAI-compatible layer rejects `seed`; subclasses turn it off.
     SUPPORTS_SEED = True
     PROVIDER_LABEL = "Groq"
+    # Requests per minute to hold this provider to before sending. 0
+    # disables pacing, which is right for anything without a per-minute
+    # ceiling. Groq meters output TOKENS per minute, not requests, and is
+    # already capped by GROQ_MAX_OUTPUT_TOKENS, so it opts out here.
+    MAX_RPM = 0
+    RPM_ENV_VAR = ""
+
+    def _rpm(self) -> int:
+        """
+        Effective requests-per-minute budget.
+
+        The environment variable wins so a paid tier is not throttled to
+        free-tier speed, and so the ceiling can be corrected without a
+        code change when the provider revises it.
+        """
+        raw = os.environ.get(self.RPM_ENV_VAR, "") if self.RPM_ENV_VAR else ""
+        if raw.strip():
+            try:
+                return int(raw)
+            except ValueError:
+                pass
+        return self.MAX_RPM
+
+    def _pace(self) -> None:
+        """Block until sending is within this provider's request budget."""
+        _RATE_LIMITER.acquire(self.PROVIDER_LABEL, self._rpm())
 
     def __init__(self, client, model: str):
         self._client = client
@@ -522,6 +616,7 @@ class _GroqMessages:
         last_exc = None
         for attempt in range(self.GROQ_MAX_RETRIES):
             try:
+                self._pace()
                 return self._client.chat.completions.create(**kwargs)
             except Exception as exc:
                 last_exc = exc
@@ -638,6 +733,7 @@ class _GroqMessages:
             system=system,
             messages=messages,
             max_tokens=min(max_tokens, self.GROQ_MAX_OUTPUT_TOKENS),
+            owner=self,
         )
 
 
@@ -648,13 +744,20 @@ class _GroqStream:
     Includes proper error wrapping so Groq SDK exceptions surface cleanly.
     """
 
-    def __init__(self, client, model: str, system, messages: list, max_tokens: int):
+    def __init__(self, client, model: str, system, messages: list, max_tokens: int,
+                 owner=None):
         self._client = client
         self.model = model
         self.system = system
         self.messages = messages
         self.max_tokens = max_tokens
         self._full_text = ""
+        # The adapter that opened this stream. Its settings — seed support,
+        # request budget, error wording — differ per provider, and this
+        # class used to read them off _GroqMessages directly, so a Gemini
+        # synthesis stream was sent Groq's `seed` (which Gemini's
+        # compatibility layer rejects) and reported Groq's error text.
+        self._owner = owner or _GroqMessages
 
     def __enter__(self):
         return self
@@ -678,15 +781,24 @@ class _GroqStream:
         if self.messages:
             msgs.extend(self.messages)
 
+        owner = self._owner
+        kwargs = dict(
+            model=self.model,
+            messages=msgs,
+            max_tokens=self.max_tokens,
+            temperature=owner.GROQ_TEMPERATURE,
+            stream=True,
+        )
+        if owner.SUPPORTS_SEED:
+            kwargs["seed"] = owner.GROQ_SEED
+
         try:
-            stream = self._client.chat.completions.create(
-                model=self.model,
-                messages=msgs,
-                max_tokens=self.max_tokens,
-                temperature=_GroqMessages.GROQ_TEMPERATURE,
-                seed=_GroqMessages.GROQ_SEED,
-                stream=True,
-            )
+            # Synthesis streams instead of going through _call_with_retry,
+            # so it spends from the same request budget or it slips the
+            # limiter — it is a fourth request per ticker.
+            if hasattr(owner, "_pace"):
+                owner._pace()
+            stream = self._client.chat.completions.create(**kwargs)
             for chunk in stream:
                 delta = chunk.choices[0].delta
                 content = (delta.content or "") if delta else ""
@@ -694,7 +806,7 @@ class _GroqStream:
                     self._full_text += content
                     yield _OllamaStreamEvent(content)
         except Exception as exc:
-            raise _GroqMessages._wrap_groq_error(exc) from exc
+            raise owner._wrap_groq_error(exc) from exc
 
 
 # ── Client classes ─────────────────────────────────────────────────────────
@@ -717,6 +829,39 @@ class _GeminiMessages(_GroqMessages):
     GROQ_RETRY_WAIT = 10
     SUPPORTS_SEED = False
     PROVIDER_LABEL = "Gemini"
+
+    # Free-tier requests per minute, per model. An analysis spends FOUR
+    # requests per ticker (3 agents + synthesis), so a 23-ticker scan is
+    # ~92 requests — far past any of these without pacing.
+    #
+    # These are the documented free-tier ceilings, which Google revises;
+    # GEMINI_MAX_RPM overrides them without a code change, and a paid tier
+    # should set it high or to 0 to disable pacing entirely.
+    _MODEL_RPM = {
+        "gemini-2.5-pro": 5,
+        "gemini-2.5-flash": 10,
+        "gemini-2.0-flash": 15,
+    }
+    # An unrecognised model gets the most conservative ceiling rather than
+    # none: being slower than necessary is recoverable, being rate-limited
+    # halfway through a scan is what this exists to prevent.
+    MAX_RPM = 5
+    RPM_ENV_VAR = "GEMINI_MAX_RPM"
+
+    def _rpm(self) -> int:
+        raw = os.environ.get(self.RPM_ENV_VAR, "")
+        if raw.strip():
+            try:
+                return int(raw)
+            except ValueError:
+                pass
+        model = (self.model or "").lower()
+        # Longest prefix first, so "gemini-2.5-flash-lite" cannot match a
+        # shorter, more permissive entry by accident.
+        for name in sorted(self._MODEL_RPM, key=len, reverse=True):
+            if model.startswith(name):
+                return self._MODEL_RPM[name]
+        return self.MAX_RPM
 
     @staticmethod
     def _wrap_groq_error(exc: Exception) -> Exception:
@@ -760,6 +905,10 @@ class _LocalMessages(_GeminiMessages):
     MIN_OUTPUT_TOKENS = 6000
     GROQ_MAX_RETRIES = 2
     GROQ_RETRY_WAIT = 3
+    # Your own machine has no per-minute quota — pacing it would only make
+    # local runs slower for no reason.
+    MAX_RPM = 0
+    RPM_ENV_VAR = "LOCAL_MAX_RPM"
     PROVIDER_LABEL = "Local"
 
     def _response_format(self, output_format) -> dict | None:
