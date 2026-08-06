@@ -462,10 +462,25 @@ class _GroqMessages:
             return ConnectionError(f"Cannot reach Groq API: {msg}")
         return exc  # any other error, pass through as-is
 
-    def _call_with_retry(self, msgs: list, max_tokens: int, use_json_mode: bool) -> object:
+    MIN_OUTPUT_TOKENS = 0   # reasoning models need headroom; see _LocalMessages
+
+    def _response_format(self, output_format) -> dict | None:
+        """
+        The response_format this backend understands.
+
+        Overridable because the "OpenAI-compatible" dialect is not
+        uniform: Groq takes json_object, LM Studio rejects it and
+        requires json_schema or text.
+        """
+        return {"type": "json_object"}
+
+    def _call_with_retry(self, msgs: list, max_tokens: int, use_json_mode: bool,
+                         output_format=None) -> object:
         """Call Groq API with automatic retry on rate-limit errors."""
         import time
-        effective_tokens = min(max_tokens, self.GROQ_MAX_OUTPUT_TOKENS)
+        effective_tokens = max(
+            min(max_tokens, self.GROQ_MAX_OUTPUT_TOKENS), self.MIN_OUTPUT_TOKENS
+        )
         kwargs = dict(
             model=self.model,
             messages=msgs,
@@ -475,7 +490,9 @@ class _GroqMessages:
         if self.SUPPORTS_SEED:
             kwargs["seed"] = self.GROQ_SEED
         if use_json_mode:
-            kwargs["response_format"] = {"type": "json_object"}
+            rf = self._response_format(output_format)
+            if rf is not None:
+                kwargs["response_format"] = rf
 
         last_exc = None
         for attempt in range(self.GROQ_MAX_RETRIES):
@@ -542,8 +559,22 @@ class _GroqMessages:
             msgs=msgs,
             max_tokens=max_tokens,
             use_json_mode=(output_format is not None),
+            output_format=output_format,
         )
-        content = response.choices[0].message.content or ""
+        message = response.choices[0].message
+        content = message.content or ""
+
+        # Reasoning models put their chain of thought in reasoning_content
+        # and, when truncated, leave content empty. The answer is often
+        # still in there, so look before giving up.
+        if not content.strip():
+            reasoning = (
+                getattr(message, "reasoning_content", None)
+                or getattr(message, "reasoning", None)
+                or ""
+            )
+            if reasoning and "{" in reasoning:
+                content = reasoning[reasoning.index("{"):]
 
         if output_format:
             try:
@@ -692,10 +723,42 @@ class _LocalMessages(_GeminiMessages):
     so waiting is pointless.
     """
 
-    GROQ_MAX_OUTPUT_TOKENS = 4096
+    # Reasoning models (Qwen 3.5, DeepSeek-R1 and friends) emit their
+    # chain of thought into the token budget BEFORE answering. With the
+    # 4096 that suits a non-reasoning model, Qwen 3.5 spent every token
+    # thinking, returned finish_reason="length" and an EMPTY content
+    # field. The floor guarantees room to think and still answer.
+    GROQ_MAX_OUTPUT_TOKENS = 16384
+    MIN_OUTPUT_TOKENS = 6000
     GROQ_MAX_RETRIES = 2
     GROQ_RETRY_WAIT = 3
     PROVIDER_LABEL = "Local"
+
+    def _response_format(self, output_format) -> dict | None:
+        """
+        LM Studio rejects json_object outright — it wants json_schema or
+        text. json_schema is the better option anyway: it constrains
+        generation to the shape instead of merely asking for JSON, which
+        matters far more for a 9B model than for a frontier one.
+
+        Falls back to plain text when no schema is available; parse()
+        already injects the shape into the system prompt and extracts the
+        JSON itself, so that path still works.
+        """
+        if output_format is None:
+            return {"type": "text"}
+        try:
+            schema = output_format.model_json_schema()
+        except Exception:
+            return {"type": "text"}
+        return {
+            "type": "json_schema",
+            "json_schema": {
+                "name": getattr(output_format, "__name__", "response"),
+                "strict": True,
+                "schema": schema,
+            },
+        }
 
     @staticmethod
     def _wrap_groq_error(exc: Exception) -> Exception:
