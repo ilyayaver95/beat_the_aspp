@@ -474,9 +474,34 @@ class _GroqMessages:
         """
         return {"type": "json_object"}
 
+    # A 429 that carries no hint waits this long at most, so a scan
+    # cannot stall indefinitely on a daily-quota error it cannot clear.
+    MAX_RETRY_WAIT = 65
+
+    @staticmethod
+    def _suggested_wait(exc: Exception) -> int | None:
+        """
+        The retry delay the provider asked for, in seconds.
+
+        Gemini returns `retry_delay { seconds: N }` and Groq a
+        `try again in Xs` phrase. Both are authoritative about a quota
+        window we can only guess at from outside.
+        """
+        import re
+        msg = str(exc)
+        for pattern in (r"retry_?[dD]elay[^0-9]{0,20}(\d+)",
+                        r"try again in ([0-9.]+)s"):
+            m = re.search(pattern, msg)
+            if m:
+                try:
+                    return max(1, int(float(m.group(1))) + 1)
+                except ValueError:
+                    pass
+        return None
+
     def _call_with_retry(self, msgs: list, max_tokens: int, use_json_mode: bool,
                          output_format=None) -> object:
-        """Call Groq API with automatic retry on rate-limit errors."""
+        """Call the API with automatic retry on rate-limit errors."""
         import time
         effective_tokens = max(
             min(max_tokens, self.GROQ_MAX_OUTPUT_TOKENS), self.MIN_OUTPUT_TOKENS
@@ -503,11 +528,14 @@ class _GroqMessages:
                 name = type(exc).__name__
                 is_rate_limit = "RateLimitError" in name or "429" in str(exc)
                 if is_rate_limit and attempt < self.GROQ_MAX_RETRIES - 1:
-                    wait = self.GROQ_RETRY_WAIT * (attempt + 1)
+                    wait = min(
+                        self._suggested_wait(exc) or self.GROQ_RETRY_WAIT * (attempt + 1),
+                        self.MAX_RETRY_WAIT,
+                    )
                     _emit_progress(
                         "rate_limit",
-                        f"Groq rate limit — waiting {wait}s before retry "
-                        f"({attempt + 1}/{self.GROQ_MAX_RETRIES})",
+                        f"{self.PROVIDER_LABEL} rate limit — waiting {wait}s "
+                        f"before retry ({attempt + 1}/{self.GROQ_MAX_RETRIES})",
                     )
                     time.sleep(wait)
                     continue
@@ -515,7 +543,7 @@ class _GroqMessages:
                 wrapped = self._wrap_groq_error(exc)
                 _emit_progress(
                     "rate_limit" if is_rate_limit else "error",
-                    f"Groq call failed: {wrapped}",
+                    f"{self.PROVIDER_LABEL} call failed: {wrapped}",
                 )
                 raise wrapped from exc
         raise self._wrap_groq_error(last_exc) from last_exc

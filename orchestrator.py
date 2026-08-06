@@ -44,6 +44,12 @@ def _classify_error(exc: Exception) -> str:
     return "error"
 
 
+# Providers whose free tier is metered per minute, where running the 3
+# agents concurrently reliably trips the limit. Anthropic (paid) and a
+# local server have no such ceiling and stay parallel.
+RATE_LIMITED_PROVIDERS = frozenset({"groq", "gemini"})
+
+
 def run_analysis(
     ticker: str,
     period: str = "1y",
@@ -66,10 +72,11 @@ def run_analysis(
         stream_output:   If True, streams the synthesis to stdout in real-time
         llm_provider:    "api" (Anthropic Claude), "groq", or "ollama"
         llm_model:       Override model name for Ollama / Groq
-        parallel_agents: Run the 3 agents concurrently. Default: True for
-                         Anthropic/Ollama, False for Groq (free-tier rate
-                         limit is 6K out-tokens/min — 3 parallel agents
-                         blow past it and all return fallback data).
+        parallel_agents: Run the 3 agents concurrently. Default: False for
+                         providers whose free tier is metered per minute
+                         (see RATE_LIMITED_PROVIDERS), True otherwise —
+                         3 parallel agents blow past those limits and all
+                         three return fallback data.
 
     Returns:
         FinalReport — the complete analyst verdict
@@ -89,15 +96,20 @@ def run_analysis(
             except Exception:
                 pass
 
-    # Groq free tier can't handle 3 parallel agents — go sequential by default.
+    # Free tiers metered per minute cannot take 3 concurrent agents: the
+    # three calls land in the same quota window and all three fail with the
+    # same rate-limit error. This rule used to name Groq alone; Gemini was
+    # added later with the same kind of limit and inherited the wrong
+    # default, which is why a Gemini scan lost all three agents at once.
     if parallel_agents is None:
-        parallel_agents = (llm_provider != "groq")
+        parallel_agents = llm_provider not in RATE_LIMITED_PROVIDERS
     max_workers = 3 if parallel_agents else 1
 
     print(f"\n{'='*60}")
     print(f"  ANALYZING: {ticker.upper()}")
     print(f"{'='*60}")
-    mode = "in parallel" if parallel_agents else "sequentially (Groq rate-limit safe)"
+    mode = ("in parallel" if parallel_agents
+            else "sequentially (free-tier rate-limit safe)")
     print(f"  Running 3 agents {mode}...\n")
     _emit("info", f"Running 3 agents {mode}")
 
@@ -156,6 +168,19 @@ def run_analysis(
                     f"Verdict will be unreliable.")
         print(f"\n  [WARN] {warn_msg}")
         _emit("warn", warn_msg)
+
+    # When EVERY agent fell back there is no analysis left to synthesise —
+    # only three 5.0 placeholders. Continuing would spend one more API call
+    # to dress them up as a verdict and then write that verdict over the
+    # stored row. `analyses` is keyed by ticker alone and shared by every
+    # user, so a rate-limited scan would replace real analyses with
+    # fabricated neutral ones for everybody. Fail the ticker instead.
+    if len(failed_agents) == 3:
+        raise RuntimeError(
+            f"All three agents failed for {ticker}, so there is nothing to "
+            f"analyse — the previous stored analysis is left untouched. "
+            f"Check the agent errors above (commonly a provider rate limit)."
+        )
 
     # ── STEP 2: Synthesize into final report ──────────────────────────
     print(f"\n{'-'*60}")
