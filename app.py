@@ -77,30 +77,43 @@ except Exception as _e:
 # are managed per-session from st.session_state via _apply_user_keys().
 _DEPLOYER_ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 _DEPLOYER_GROQ_KEY      = os.environ.get("GROQ_API_KEY", "")
+_DEPLOYER_GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "") or os.environ.get("GOOGLE_API_KEY", "")
 
 
-def _apply_user_keys() -> None:
+def _apply_user_keys(user_id: int | None = None) -> None:
     """
-    Apply this session's API keys to os.environ.
+    Apply this user's API keys to os.environ.
 
-    Precedence: user-pasted key (st.session_state) > deployer key (snapshot above).
-    Called at the top of every script rerun so each user sees their own keys.
+    Precedence: key typed this session > key saved on the account >
+    deployer key from .env.
+
+    Keys saved on the account are the same ones the web app uses, so a
+    key entered in either place works in both. They were previously
+    session-only, which meant re-pasting them on every rerun and no
+    sharing with the deployed app at all.
     """
+    saved = {"anthropic_key": "", "groq_key": "", "gemini_key": ""}
+    uid = user_id or st.session_state.get("_uid")
+    if uid:
+        try:
+            saved = auth_db.get_api_keys(uid)
+        except Exception:
+            pass
+
     user_anth = st.session_state.get("user_anthropic_key", "").strip()
     user_groq = st.session_state.get("user_groq_key", "").strip()
+    user_gem = st.session_state.get("user_gemini_key", "").strip()
 
-    eff_anth = user_anth or _DEPLOYER_ANTHROPIC_KEY
-    eff_groq = user_groq or _DEPLOYER_GROQ_KEY
-
-    if eff_anth:
-        os.environ["ANTHROPIC_API_KEY"] = eff_anth
-    else:
-        os.environ.pop("ANTHROPIC_API_KEY", None)
-
-    if eff_groq:
-        os.environ["GROQ_API_KEY"] = eff_groq
-    else:
-        os.environ.pop("GROQ_API_KEY", None)
+    for env_name, typed, stored, deployer in (
+        ("ANTHROPIC_API_KEY", user_anth, saved["anthropic_key"], _DEPLOYER_ANTHROPIC_KEY),
+        ("GROQ_API_KEY", user_groq, saved["groq_key"], _DEPLOYER_GROQ_KEY),
+        ("GEMINI_API_KEY", user_gem, saved["gemini_key"], _DEPLOYER_GEMINI_KEY),
+    ):
+        effective = typed or stored or deployer
+        if effective:
+            os.environ[env_name] = effective
+        else:
+            os.environ.pop(env_name, None)
 
 
 _apply_user_keys()
@@ -214,55 +227,71 @@ render_sidebar_user_box()
 
 with st.sidebar:
     # ── API Keys (Bring Your Own) ──────────────────────────────────────
-    _has_deployer_anth = bool(_DEPLOYER_ANTHROPIC_KEY)
-    _has_deployer_groq = bool(_DEPLOYER_GROQ_KEY)
-    _has_user_anth = bool(st.session_state.get("user_anthropic_key", "").strip())
-    _has_user_groq = bool(st.session_state.get("user_groq_key", "").strip())
+    #
+    # Saved on the account, not just the session: the same keys are used
+    # by the web app, and a session-only key had to be re-pasted on every
+    # rerun. A blank box means "leave the saved key alone".
+    _saved_keys = auth_db.get_api_keys(_USER_ID)
+    st.session_state["_uid"] = _USER_ID
 
-    _keys_needed = not (_has_deployer_groq or _has_user_groq or _has_deployer_anth or _has_user_anth)
+    _deployer = {
+        "groq": bool(_DEPLOYER_GROQ_KEY),
+        "gemini": bool(_DEPLOYER_GEMINI_KEY),
+        "anthropic": bool(_DEPLOYER_ANTHROPIC_KEY),
+    }
+    _keys_needed = not (
+        any(_deployer.values()) or any(_saved_keys.values())
+    )
+
+    def _save_keys() -> None:
+        """Persist whatever was typed; blanks keep the stored value."""
+        try:
+            auth_db.set_api_keys(
+                _USER_ID,
+                anthropic_key=st.session_state.get("user_anthropic_key", "").strip()
+                or _saved_keys["anthropic_key"],
+                groq_key=st.session_state.get("user_groq_key", "").strip()
+                or _saved_keys["groq_key"],
+                gemini_key=st.session_state.get("user_gemini_key", "").strip()
+                or _saved_keys["gemini_key"],
+            )
+        except ValueError as exc:
+            st.error(str(exc))
+        _apply_user_keys(_USER_ID)
+
     with st.expander("🔑 API Keys", expanded=_keys_needed):
         st.caption(
-            "Paste your own keys to use your own account (and avoid sharing "
-            "the deployer's free-tier quota). Keys live only in your browser "
-            "session and are never saved."
+            "Paste your own keys to draw on your own quota instead of the "
+            "deployer's. Saved to your account, so the web app uses them too. "
+            "Leave a box blank to keep the key already saved."
         )
 
-        # ── Groq (free) ────────────────────────────────────────────
-        if _has_user_groq:
-            st.success("Groq: using **your** key — drawing from your free-tier quota.")
-        elif _has_deployer_groq:
-            st.info("Groq: using deployer's key (free for you, shared quota).")
-        else:
-            st.warning("Groq: no key configured — Groq mode will fail.")
+        for _label, _field, _placeholder, _help, _stored_key, _dep_key, _note in (
+            ("Groq API Key (free)", "user_groq_key", "gsk_...",
+             "Free key at https://console.groq.com/keys",
+             "groq_key", "groq", "free tier"),
+            ("Gemini API Key (free)", "user_gemini_key", "AIza...",
+             "Free key at https://aistudio.google.com/apikey",
+             "gemini_key", "gemini", "free tier"),
+            ("Anthropic API Key (paid)", "user_anthropic_key", "sk-ant-api03-...",
+             "Get one at https://console.anthropic.com/settings/keys",
+             "anthropic_key", "anthropic", "your account is charged"),
+        ):
+            if _saved_keys[_stored_key]:
+                st.success(f"{_label.split(' API')[0]}: using **your** key (…{_saved_keys[_stored_key][-4:]}).")
+            elif _deployer[_dep_key]:
+                st.info(f"{_label.split(' API')[0]}: using the deployer's key ({_note}).")
+            else:
+                st.warning(f"{_label.split(' API')[0]}: no key — this provider will fail.")
 
-        st.text_input(
-            "Groq API Key (free)",
-            key="user_groq_key",
-            type="password",
-            placeholder="gsk_...",
-            help="Free key at https://console.groq.com/keys — overrides the deployer's key",
-            on_change=_apply_user_keys,
-        )
-
-        st.divider()
-        st.caption("**Anthropic (higher quality, paid):**")
-
-        # ── Anthropic (paid) ───────────────────────────────────────
-        if _has_user_anth:
-            st.success("Anthropic: using **your** key — your account is being charged.")
-        elif _has_deployer_anth:
-            st.info("Anthropic: using deployer's key (free for you).")
-        else:
-            st.caption("Anthropic: no key set — Anthropic mode will fail.")
-
-        st.text_input(
-            "Anthropic API Key",
-            key="user_anthropic_key",
-            type="password",
-            placeholder="sk-ant-api03-...",
-            help="Get one at https://console.anthropic.com/settings/keys",
-            on_change=_apply_user_keys,
-        )
+            st.text_input(
+                _label,
+                key=_field,
+                type="password",
+                placeholder=_placeholder,
+                help=_help,
+                on_change=_save_keys,
+            )
 
     # ── Telegram alerts (per-user, saved in DB) ────────────────────
     _tg_token_saved, _tg_chat_saved = auth_db.get_telegram_credentials(_USER_ID)
