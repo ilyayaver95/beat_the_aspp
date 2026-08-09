@@ -18,6 +18,7 @@ FEATURES:
 import json
 import os
 import glob
+import html
 import traceback
 from datetime import datetime
 
@@ -739,6 +740,16 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
     """One card. payload is the dict from analysis_store.load_analysis or None."""
     final = (payload or {}).get("final", {}) if payload else {}
     error = (payload or {}).get("__error__") if payload else None
+    # The symbol alone is hard to read across 23 cards — BE, HIT and ONDS
+    # mean little at a glance. The web grid already shows the name; this
+    # is the same information for the Streamlit grid.
+    company = (final.get("company_name")
+               or (payload or {}).get("fundamental", {}).get("company_name")
+               or "") if payload else ""
+    # For BTCUSD and DEMO the "name" is just the symbol again; repeating it
+    # under the heading is noise, not information.
+    if company.strip().upper() == ticker.strip().upper():
+        company = ""
 
     verdict = final.get("verdict") or ""
     composite = final.get("composite_score")
@@ -751,9 +762,21 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
 
     st.markdown(
         f"<div style='font-size:1.4rem;font-weight:700;color:#fff;"
-        f"margin-bottom:2px'>{ticker}</div>",
+        f"line-height:1.15'>{ticker}</div>",
         unsafe_allow_html=True,
     )
+    if company:
+        # Escaped: names carry ampersands ("Kratos Defense & Security"),
+        # which would otherwise break the surrounding markup.
+        st.markdown(
+            f"<div style='font-size:.74rem;color:#8b93a7;margin-bottom:4px;"
+            f"white-space:nowrap;overflow:hidden;text-overflow:ellipsis' "
+            f"title='{html.escape(company, quote=True)}'>"
+            f"{html.escape(company)}</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
 
     _render_sparkline(ticker, current if isinstance(current, (int, float)) else None)
 
