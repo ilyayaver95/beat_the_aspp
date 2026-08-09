@@ -695,45 +695,128 @@ def _format_age(analysis_date_str: str) -> str:
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def _fetch_sparkline_data(ticker: str) -> list[float] | None:
-    """Return ~30 trading days of closing prices for a tiny chart. Cached 30 min."""
+def _fetch_card_ohlc(ticker: str):
+    """
+    ~2 months of daily OHLC for a card's mini candlestick chart.
+
+    Cached hard: this grid draws 23 cards, and an uncached fetch per card
+    made "Analyze All Favorites" wait on 23 serial yfinance round trips
+    before showing anything.
+    """
     try:
         import yfinance as yf
-        hist = yf.Ticker(ticker).history(period="1mo", interval="1d")
+        hist = yf.Ticker(ticker).history(period="2mo", interval="1d")
         if hist is None or hist.empty:
             return None
-        closes = [float(x) for x in hist["Close"].tolist() if x == x]  # drop NaN
-        return closes or None
+        hist = hist[["Open", "High", "Low", "Close"]].dropna()
+        if hist.empty:
+            return None
+        hist.index = hist.index.tz_localize(None)
+        return hist
     except Exception:
         return None
 
 
-def _render_sparkline(ticker: str, current_price: float | None) -> None:
-    """Render a tiny price chart inside a card. No axes, just a line."""
+def _render_card_chart(ticker: str) -> None:
+    """
+    A small candlestick chart with a real date axis.
+
+    Was a bare sparkline — a single line with no axes, which shows the
+    shape of the move but not its range, its volatility, or when any of
+    it happened. Candles plus a dated grid answer all three in the same
+    space.
+    """
     import plotly.graph_objects as go
-    prices = _fetch_sparkline_data(ticker)
-    if not prices or len(prices) < 2:
+
+    df = _fetch_card_ohlc(ticker)
+    if df is None or len(df) < 2:
         st.caption("📉 no chart data")
         return
-    first = prices[0]
-    last = prices[-1]
-    line_color = "#2ecc71" if last >= first else "#e74c3c"
-    fig = go.Figure(go.Scatter(
-        x=list(range(len(prices))), y=prices,
-        mode="lines", line=dict(color=line_color, width=2),
-        hovertemplate="$%{y:.2f}<extra></extra>",
+
+    fig = go.Figure(go.Candlestick(
+        x=df.index,
+        open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"],
+        # Same convention as the full report chart: hollow up, filled down,
+        # so direction survives colourblindness rather than resting on hue.
+        increasing_line_color="#1a9e74", decreasing_line_color="#ef5a5a",
+        increasing_fillcolor="rgba(26,158,116,0.20)", decreasing_fillcolor="#ef5a5a",
+        line=dict(width=1), whiskerwidth=0.3,
+        showlegend=False,
+        hovertext=[f"{d:%d %b}" for d in df.index],
+        hoverinfo="text+y",
     ))
     fig.update_layout(
-        height=90, margin=dict(l=0, r=0, t=4, b=4),
-        showlegend=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        xaxis=dict(visible=False, fixedrange=True),
-        yaxis=dict(visible=False, fixedrange=True),
+        height=150,
+        margin=dict(l=0, r=34, t=6, b=0),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        xaxis_rangeslider_visible=False,
+        showlegend=False,
+        font=dict(size=9, family="system-ui, -apple-system, sans-serif"),
+    )
+    # Neutral grey gridlines rather than a themed colour: this app runs on
+    # Streamlit's default theme, which the user can flip to dark, and a
+    # mid grey at low alpha stays legible on either surface.
+    grid = "rgba(128,128,128,0.20)"
+    tick = "rgba(128,128,128,0.95)"
+    fig.update_xaxes(
+        showgrid=True, gridcolor=grid, griddash="dot",
+        showline=False, ticks="outside", ticklen=3, tickcolor=grid,
+        tickfont=dict(size=9, color=tick), tickformat="%d %b",
+        nticks=4, fixedrange=True,
+    )
+    fig.update_yaxes(
+        showgrid=True, gridcolor=grid,
+        showline=False, side="right", nticks=4,
+        tickfont=dict(size=9, color=tick), tickprefix="$",
+        fixedrange=True,
     )
     st.plotly_chart(
         fig, use_container_width=True,
-        config={"displayModeBar": False, "staticPlot": True},
-        key=f"sparkline_{ticker}",
+        config={"displayModeBar": False, "staticPlot": False},
+        key=f"card_chart_{ticker}",
     )
+
+
+def _two_sentence_summary(text: str) -> str:
+    """
+    The first two sentences of the analyst thesis.
+
+    Split only where a period is followed by whitespace AND a capital, so
+    a price ("$255.67") never ends a sentence.
+
+    Corporate abbreviations need separate handling: "Amazon.com, Inc.
+    (AMZN) is in a strong uptrend." is ONE sentence, but the period after
+    "Inc." is followed by "(", so a naive split spent both slots on it and
+    the card showed half the summary it should have.
+    """
+    import re
+    clean = " ".join((text or "").split())
+    if not clean:
+        return ""
+
+    # Mask the period inside known abbreviations, split, then restore.
+    # Python's re needs fixed-width lookbehind, so alternation of
+    # different-length abbreviations cannot be expressed as one.
+    abbrevs = ("Inc", "Corp", "Ltd", "Co", "plc", "PLC", "LLC", "L.P", "S.A",
+               "N.V", "U.S", "Jr", "Sr", "St", "Mr", "Ms", "Dr", "vs", "etc",
+               "e.g", "i.e", "approx", "No")
+    SENTINEL = "\x00"
+    masked = clean
+    for a in abbrevs:
+        masked = masked.replace(f"{a}.", f"{a}{SENTINEL}")
+
+    parts = [x.replace(SENTINEL, ".")
+             for x in re.split(r"(?<=[.!?])\s+(?=[A-Z(\"'])", masked)]
+    out = " ".join(parts[:2]).strip()
+    # A thesis written as one long sentence would otherwise fill the card.
+    # Cut back to the last space so it never ends mid-word ("weighing o…").
+    if len(out) > 260:
+        cut = out[:257]
+        space = cut.rfind(" ")
+        if space > 200:          # only if a word boundary is reasonably near
+            cut = cut[:space]
+        out = cut.rstrip(" ,;:.") + "…"
+    return out
 
 
 def _render_favorite_card(ticker: str, payload: dict | None) -> None:
@@ -760,16 +843,35 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
     target = final.get("price_target") or "—"
     age_str = _format_age((payload or {}).get("analysis_date", "")) if payload else ""
 
+    # Streamlit's own theme variables, not fixed hex. This card was
+    # written in dark-theme colours (#fff ticker, #eee price, #222 bar
+    # tracks) but the app runs on the default LIGHT theme — the ticker was
+    # white text on a white card, which is why it could not be read.
+    ink = "var(--text-color)"
+    muted = "rgba(128,128,128,0.95)"      # legible on either surface
+    track = "rgba(128,128,128,0.22)"
+
+    badge = ""
+    if verdict:
+        badge = (f"<span style='background:{_verdict_color(verdict)};color:#fff;"
+                 f"border-radius:5px;padding:3px 9px;font-weight:700;"
+                 f"font-size:.7rem;letter-spacing:.04em;white-space:nowrap'>"
+                 f"{html.escape(verdict)}</span>")
+
+    # Ticker and verdict share a row: the two facts you scan for first,
+    # side by side instead of stacked with the chart between them.
     st.markdown(
-        f"<div style='font-size:1.4rem;font-weight:700;color:#fff;"
-        f"line-height:1.15'>{ticker}</div>",
+        f"<div style='display:flex;align-items:center;justify-content:space-between;"
+        f"gap:8px'>"
+        f"<span style='font-size:1.6rem;font-weight:800;letter-spacing:-.02em;"
+        f"color:{ink};line-height:1.1'>{ticker}</span>{badge}</div>",
         unsafe_allow_html=True,
     )
     if company:
         # Escaped: names carry ampersands ("Kratos Defense & Security"),
         # which would otherwise break the surrounding markup.
         st.markdown(
-            f"<div style='font-size:.74rem;color:#8b93a7;margin-bottom:4px;"
+            f"<div style='font-size:.74rem;color:{muted};margin:1px 0 2px;"
             f"white-space:nowrap;overflow:hidden;text-overflow:ellipsis' "
             f"title='{html.escape(company, quote=True)}'>"
             f"{html.escape(company)}</div>",
@@ -778,7 +880,7 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
     else:
         st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
 
-    _render_sparkline(ticker, current if isinstance(current, (int, float)) else None)
+    _render_card_chart(ticker)
 
     if error:
         st.error(f"❌ {error}", icon="⚠️")
@@ -788,23 +890,19 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
         st.caption("No analysis yet — press **📊 Analyze All Favorites** in the sidebar.")
         return
 
-    # Verdict badge
-    vcol = _verdict_color(verdict)
-    st.markdown(
-        f"<div style='background:{vcol};color:white;border-radius:6px;"
-        f"padding:4px 8px;text-align:center;font-weight:700;font-size:.85rem;"
-        f"margin:6px 0 4px 0'>{verdict or 'N/A'}</div>",
-        unsafe_allow_html=True,
-    )
-
-    # Composite score
+    # Score, then price, on one line each — the number large enough to read
+    # across the grid, the scale small enough not to compete with it.
     if isinstance(composite, (int, float)):
         cc = _score_color(composite)
+        price_str = f"${current:,.2f}" if isinstance(current, (int, float)) else "—"
         st.markdown(
-            f"<div style='text-align:center;margin:2px 0'>"
-            f"<span style='font-size:1.9rem;font-weight:700;color:{cc}'>"
-            f"{composite:.1f}</span>"
-            f"<span style='color:#888;font-size:.8rem'> / 10</span></div>",
+            f"<div style='display:flex;align-items:baseline;justify-content:space-between;"
+            f"margin:2px 0 6px'>"
+            f"<span><span style='font-size:1.75rem;font-weight:800;color:{cc};"
+            f"line-height:1'>{composite:.1f}</span>"
+            f"<span style='color:{muted};font-size:.75rem'> / 10</span></span>"
+            f"<span style='font-size:1rem;font-weight:700;color:{ink}'>{price_str}</span>"
+            f"</div>",
             unsafe_allow_html=True,
         )
 
@@ -815,11 +913,13 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
         pct = max(0.0, min(1.0, val / 10.0)) * 100
         col = _score_color(val)
         st.markdown(
-            f"<div style='font-size:.72rem;color:#aaa;display:flex;justify-content:space-between'>"
+            f"<div style='font-size:.68rem;color:{muted};display:flex;"
+            f"justify-content:space-between;margin-bottom:1px'>"
             f"<span>{label}</span><span>{val:.1f}</span></div>"
-            f"<div style='background:#222;height:5px;border-radius:3px;margin-bottom:4px'>"
-            f"<div style='width:{pct:.0f}%;background:{col};height:5px;border-radius:3px'></div>"
-            f"</div>",
+            f"<div style='background:{track};height:4px;border-radius:2px;"
+            f"margin-bottom:5px;overflow:hidden'>"
+            f"<div style='width:{pct:.0f}%;background:{col};height:4px;"
+            f"border-radius:2px'></div></div>",
             unsafe_allow_html=True,
         )
 
@@ -827,13 +927,23 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
     _bar("Fund",  fund_s)
     _bar("Sent",  sent_s)
 
-    # Price + target line
-    price_str = f"${current:.2f}" if isinstance(current, (int, float)) else "—"
-    st.markdown(
-        f"<div style='font-size:.78rem;color:#bbb;margin-top:4px'>"
-        f"<b style='color:#eee'>{price_str}</b> · Target: {target}</div>",
-        unsafe_allow_html=True,
-    )
+    if target and target != "—":
+        st.markdown(
+            f"<div style='font-size:.72rem;color:{muted};margin-top:2px'>"
+            f"Target: {html.escape(str(target))}</div>",
+            unsafe_allow_html=True,
+        )
+
+    # Two-sentence read on where the stock actually stands. The scores say
+    # how good it is; this says why.
+    thesis = _two_sentence_summary(final.get("analyst_thesis") or "")
+    if thesis:
+        st.markdown(
+            f"<div style='margin-top:8px;padding-top:7px;"
+            f"border-top:1px solid {track};font-size:.75rem;line-height:1.45;"
+            f"color:{ink};opacity:.86'>{html.escape(thesis)}</div>",
+            unsafe_allow_html=True,
+        )
 
     if age_str:
         st.caption(f"⏱ {age_str}")
