@@ -893,7 +893,7 @@ def favorites_grid(user_id: int = UserId) -> list[dict]:
 
     import analysis_store
 
-    prices = fetch_prices(tuple(tickers))
+    prices = fetch_prices(tuple(tickers), stale_ok=True)
     stored = {a["ticker"]: a for a in analysis_store.list_all_analyses()}
 
     out = []
@@ -913,12 +913,27 @@ def favorites_grid(user_id: int = UserId) -> list[dict]:
             "support_levels": [],
         }
         if a:
+            # Age computed from the summary row itself. The old call,
+            # get_analysis_age_days(t), re-loaded the full analysis per
+            # ticker — an N+1 of 23 queries for a timestamp we already
+            # have in hand.
+            age_days = None
+            try:
+                from datetime import datetime as _dt
+                raw = a.get("analysis_date") or ""
+                try:
+                    parsed = _dt.strptime(raw, "%Y-%m-%d %H:%M:%S")
+                except ValueError:
+                    parsed = _dt.strptime(raw[:10], "%Y-%m-%d")
+                age_days = (_dt.now() - parsed).total_seconds() / 86400
+            except Exception:
+                pass
             row.update({
                 "company_name": a.get("company_name"),
                 "verdict": a.get("verdict"),
                 "composite_score": a.get("composite_score"),
                 "analysis_date": a.get("analysis_date"),
-                "age_days": analysis_store.get_analysis_age_days(t),
+                "age_days": age_days,
                 "analysed_price": a.get("current_price"),
                 "support_levels": a.get("support_levels") or [],
             })

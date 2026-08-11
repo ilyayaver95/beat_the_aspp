@@ -37,8 +37,14 @@ from portfolio_baseline_db import (
 _PRICE_CACHE: TTLCache = TTLCache(maxsize=512, ttl=30)
 _PRICE_LOCK = threading.Lock()
 
+# Last-known price per ticker, never expiring. Only consulted when the
+# caller opts in with stale_ok — the favourites grid would rather show a
+# minute-old quote instantly than block its first paint on Yahoo.
+_LAST_KNOWN: dict[str, float] = {}
+_REFRESHING = threading.Event()
 
-def fetch_prices(tickers: tuple[str, ...]) -> dict[str, float]:
+
+def fetch_prices(tickers: tuple[str, ...], stale_ok: bool = False) -> dict[str, float]:
     """
     Last price per ticker, 0.0 when unavailable.
 
@@ -46,6 +52,12 @@ def fetch_prices(tickers: tuple[str, ...]) -> dict[str, float]:
     behaviour: one dead ticker must not blank out the whole dashboard.
     Note that 0.0 is not cached, so a transient Yahoo failure is retried
     on the next call instead of being pinned for the full TTL.
+
+    stale_ok=True is stale-while-revalidate: tickers whose 30s cache has
+    expired are answered from the last known price immediately and
+    refreshed in a background thread. The portfolio snapshot does NOT use
+    it — money totals stay no more than 30s old — but the favourites
+    grid does, because its job is a fast overview, not a mark-to-market.
     """
     prices: dict[str, float] = {}
     missing: list[str] = []
@@ -57,6 +69,29 @@ def fetch_prices(tickers: tuple[str, ...]) -> dict[str, float]:
                 prices[tkr] = cached
             else:
                 missing.append(tkr)
+
+    if stale_ok and missing:
+        known = [t for t in missing if t in _LAST_KNOWN]
+        if known:
+            for t in known:
+                prices[t] = _LAST_KNOWN[t]
+            still_missing = [t for t in missing if t not in _LAST_KNOWN]
+            # One background refresh at a time; a burst of grid opens
+            # must not spawn a thread each.
+            if not _REFRESHING.is_set():
+                _REFRESHING.set()
+                stale = list(missing)
+
+                def _refresh() -> None:
+                    try:
+                        fetch_prices(tuple(stale))
+                    finally:
+                        _REFRESHING.clear()
+
+                threading.Thread(target=_refresh, daemon=True).start()
+            missing = still_missing
+            if not missing:
+                return prices
 
     if not missing:
         return prices
@@ -87,6 +122,7 @@ def fetch_prices(tickers: tuple[str, ...]) -> dict[str, float]:
         if value:
             with _PRICE_LOCK:
                 _PRICE_CACHE[tkr] = value
+                _LAST_KNOWN[tkr] = value
 
     return prices
 
