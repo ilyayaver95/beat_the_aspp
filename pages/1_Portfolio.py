@@ -56,6 +56,57 @@ render_sidebar_user_box()
 init_db()
 
 
+# ── Cached reads ───────────────────────────────────────────────────────────
+#
+# Streamlit re-runs this whole script on every interaction, and the page
+# read the same rows several times per run: get_meta three times,
+# get_positions and get_all_trades twice each, on top of build_snapshot.
+# Against a remote database that is ~630ms per call, so the duplicates
+# alone cost seconds on every click.
+#
+# 30s matches the price cache, so the dashboard and the tables below it
+# can never disagree about what was read.
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _c_snapshot(user_id: int):
+    return _build_snapshot(user_id)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _c_meta(user_id: int):
+    return get_meta(user_id)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _c_positions(user_id: int):
+    return get_positions(user_id)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _c_trades(user_id: int):
+    return get_all_trades(user_id)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _c_transfers(user_id: int):
+    return get_all_transfers(user_id)
+
+
+def _invalidate() -> None:
+    """
+    Drop every cached read after a write.
+
+    Call this after ANY mutation. It replaces the bare clear_price_cache()
+    the page used to call — and note that the transfer forms never called
+    even that, which was harmless only because nothing but prices was
+    cached. Saving a transfer now has to invalidate the snapshot too, or
+    the totals go stale.
+    """
+    clear_price_cache()
+    for f in (_c_snapshot, _c_meta, _c_positions, _c_trades, _c_transfers):
+        f.clear()
+
+
 # ── Formatting helpers ─────────────────────────────────────────────────────
 
 def _pnl_color(value: float) -> str:
@@ -114,7 +165,7 @@ def _allocation_pie(labels: list[str], values: list[float], title: str) -> go.Fi
 
 @st.fragment(run_every=30)
 def _dashboard(user_id: int) -> None:
-    positions, summary, meta = _build_snapshot(user_id)
+    positions, summary, meta = _c_snapshot(user_id)
 
     if (not positions
             and summary["free_cash"] == 0
@@ -281,9 +332,9 @@ st.caption(
     "synthetic BUY on the baseline date."
 )
 
-_baseline_positions = {p["ticker"]: p for p in get_positions(_USER_ID)}
-_post_baseline_trades = get_all_trades(_USER_ID)
-_picker_meta = get_meta(_USER_ID)
+_baseline_positions = {p["ticker"]: p for p in _c_positions(_USER_ID)}
+_post_baseline_trades = _c_trades(_USER_ID)
+_picker_meta = _c_meta(_USER_ID)
 
 _picker_tickers: list[str] = []
 _seen_pick = set()
@@ -354,8 +405,8 @@ else:
 st.divider()
 
 # ── Baseline setup section ─────────────────────────────────────────
-_existing_meta = get_meta(_USER_ID)
-_existing_positions = get_positions(_USER_ID)
+_existing_meta = _c_meta(_USER_ID)
+_existing_positions = _c_positions(_USER_ID)
 _baseline_is_empty = not _existing_positions and _existing_meta["free_cash"] == 0
 
 with st.expander(
@@ -467,7 +518,7 @@ with st.expander(
                 })
 
             tickers_needed = tuple(r["ticker"] for r in payload_rows)
-            clear_price_cache()
+            _invalidate()
             live_prices = _fetch_prices(tickers_needed) if tickers_needed else {}
 
             missing = [
@@ -485,7 +536,7 @@ with st.expander(
                     _USER_ID, payload_rows, live_prices,
                 )
                 set_meta(_USER_ID, float(free_cash_in), str(as_of_in))
-                clear_price_cache()
+                _invalidate()
                 st.success("Baseline saved.")
                 st.rerun()
         except ValueError as e:
@@ -511,7 +562,7 @@ with col_form:
 
             action_in = st.radio("Action", ["BUY", "SELL"], horizontal=True)
 
-            _meta = get_meta(_USER_ID)
+            _meta = _c_meta(_USER_ID)
             try:
                 _trade_default_date = (
                     datetime.strptime(_meta["as_of_date"], "%Y-%m-%d").date()
@@ -555,7 +606,7 @@ with col_form:
                         price_per_share=price_in,
                         notes=notes_in,
                     )
-                    clear_price_cache()
+                    _invalidate()
                     st.success(
                         f"{action_in} recorded: {qty_in:.4g} × **{ticker_in}** "
                         f"@ ${price_in:.2f} (id #{new_id})"
@@ -601,6 +652,7 @@ with col_form:
                     amount=amount_in,
                     notes=transfer_notes_in,
                 )
+                _invalidate()
                 st.success(
                     f"{direction_in} recorded: "
                     f"**{_fmt_currency(amount_in)}** "
@@ -616,7 +668,7 @@ with col_history:
     )
 
     with hist_tab_trades:
-        all_trades = get_all_trades(_USER_ID)
+        all_trades = _c_trades(_USER_ID)
 
         if not all_trades:
             st.info("No trades yet. Trades you add will appear here.")
@@ -704,7 +756,7 @@ with col_history:
                         for err in errors:
                             st.error(err)
                     else:
-                        clear_price_cache()
+                        _invalidate()
                         st.success("Changes saved.")
                         st.rerun()
             else:
@@ -715,7 +767,7 @@ with col_history:
                 )
 
     with hist_tab_transfers:
-        all_transfers = get_all_transfers(_USER_ID)
+        all_transfers = _c_transfers(_USER_ID)
 
         if not all_transfers:
             st.info("No transfers yet. Deposits and withdrawals will appear here.")
@@ -797,6 +849,7 @@ with col_history:
                         for err in errors:
                             st.error(err)
                     else:
+                        _invalidate()
                         st.success("Changes saved.")
                         st.rerun()
             else:
