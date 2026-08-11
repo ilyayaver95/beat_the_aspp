@@ -138,12 +138,26 @@ _USER_ID = int(_USER["id"])
 
 
 # ── Helpers ────────────────────────────────────────────────────────
+@st.cache_data(ttl=300, show_spinner=False)
+def _favorites_for(user_id: int) -> list[str]:
+    """
+    The favourites list, cached across reruns.
+
+    Read on every rerun to build the sidebar, and a remote round trip
+    measured ~640 ms — paid on every click for a list that only changes
+    when the user edits it. save_favorites is the single write path, so
+    invalidating there is sufficient.
+    """
+    return auth_db.get_favorites(user_id)
+
+
 def load_favorites() -> list[str]:
-    return auth_db.get_favorites(_USER_ID)
+    return _favorites_for(_USER_ID)
 
 
 def save_favorites(favs: list[str]) -> None:
     auth_db.set_favorites(_USER_ID, favs)
+    _favorites_for.clear()      # the cached copy is now wrong
 
 
 def get_saved_reports(ticker: str) -> list[tuple[str, str]]:
@@ -949,14 +963,31 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
         st.caption(f"⏱ {age_str}")
 
 
+@st.cache_data(ttl=120, show_spinner=False)
+def _grid_payloads(tickers: tuple[str, ...]) -> dict:
+    """
+    Every card's analysis in one query, cached across reruns.
+
+    Streamlit re-executes the whole script on every click, so anything
+    read here is re-read on every interaction. This used to be one
+    load_analysis per card: 23 sequential round trips to a remote
+    database, ~63 seconds, on every single click.
+
+    Takes a tuple because cache keys must be hashable. Cleared explicitly
+    after a scan writes new results — see _run_analyses_for_grid.
+    """
+    from analysis_store import load_analyses
+    return load_analyses(list(tickers))
+
+
 def _render_favorites_grid(fav_tickers: list[str]) -> None:
     """Lay out the favorites as a responsive 3-column grid of cards."""
-    from analysis_store import load_analysis
-
     st.markdown("### 📊 Favorites — Analysis Grid")
     if not fav_tickers:
         st.info("No favorites yet. Add some tickers from the main analyzer.")
         return
+
+    payloads = _grid_payloads(tuple(fav_tickers))
 
     cols_per_row = 3
     for row_start in range(0, len(fav_tickers), cols_per_row):
@@ -965,7 +996,7 @@ def _render_favorites_grid(fav_tickers: list[str]) -> None:
         for col, tkr in zip(cols, row):
             with col:
                 with st.container(border=True):
-                    payload = load_analysis(tkr)
+                    payload = payloads.get(tkr)
                     # Inject any per-ticker analysis error captured during the run.
                     err_map = st.session_state.get("fav_grid_errors", {}) or {}
                     if tkr in err_map and not payload:
@@ -1033,6 +1064,8 @@ def _run_analyses_for_grid(fav_tickers: list[str], provider: str, model: str) ->
             state="complete",
         )
 
+    # New analyses were just written — the cached payloads are stale.
+    _grid_payloads.clear()
     st.session_state["fav_grid_errors"] = errors
 
 

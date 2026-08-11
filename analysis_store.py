@@ -23,10 +23,12 @@ orchestrator.py and the Streamlit app need no changes.
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import Column, DateTime, Index, String, Table, Text, text
+from sqlalchemy import (Column, DateTime, Index, String, Table, Text,
+                        bindparam, text)
 
 from db import get_engine, metadata
 from models.report import (
@@ -87,18 +89,37 @@ def init_db() -> None:
         pass  # already there
 
 
+# init_db() issues CREATE TABLE / CREATE INDEX / ALTER TABLE. Against a
+# remote Postgres that measured 2.1 SECONDS, and _ensure_table sits at the
+# top of all seven public functions — so rendering a 23-card grid spent
+# ~48s re-declaring a schema that already existed. The schema cannot
+# change while the process runs, so do it once.
+_SCHEMA_READY = False
+_SCHEMA_LOCK = threading.Lock()
+
+
 def _ensure_table() -> None:
     """
-    Create the table on first use.
+    Create the table on first use, once per process.
 
     save_analysis is called deep inside orchestrator.run_analysis, which
     has no setup step of its own, so the table has to be guaranteed here
     rather than by a caller remembering to do it.
     """
-    try:
-        init_db()
-    except Exception:
-        pass
+    global _SCHEMA_READY
+    if _SCHEMA_READY:
+        return
+    with _SCHEMA_LOCK:
+        if _SCHEMA_READY:      # another thread won the race while we waited
+            return
+        try:
+            init_db()
+        except Exception:
+            pass
+        # Set even on failure: a broken connection re-raises on the real
+        # query a moment later with a far clearer error than repeated DDL,
+        # and retrying 2s of DDL on every call helps nothing.
+        _SCHEMA_READY = True
 
 
 def save_analysis(
@@ -177,6 +198,39 @@ def load_analysis(ticker: str) -> Optional[dict]:
         return json.loads(row[0])
     except (TypeError, ValueError):
         return None
+
+
+def load_analyses(tickers: list[str]) -> dict[str, dict]:
+    """
+    Full payloads for many tickers in ONE query, keyed by ticker.
+
+    The favourites grid called load_analysis once per card. Every call is
+    a separate round trip, and against a remote database the latency —
+    not the work — is the cost: 23 cards meant 23 sequential round trips
+    before the first card could be drawn.
+
+    Missing tickers are simply absent from the result, so callers keep
+    using `.get(ticker)` exactly as they did with load_analysis.
+    """
+    _ensure_table()
+    wanted = [t.strip().upper() for t in tickers if t and t.strip()]
+    if not wanted:
+        return {}
+
+    with get_engine().begin() as conn:
+        rows = conn.execute(
+            text("SELECT ticker, payload FROM analyses WHERE ticker IN :ts")
+            .bindparams(bindparam("ts", expanding=True)),
+            {"ts": wanted},
+        ).all()
+
+    out: dict[str, dict] = {}
+    for ticker, payload in rows:
+        try:
+            out[ticker] = json.loads(payload)
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def get_analysis_age_days(ticker: str) -> Optional[float]:
