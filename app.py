@@ -490,7 +490,34 @@ with st.sidebar:
     )
 
 
-# ── Main area ──────────────────────────────────────────────────────
+# ── Main area — two tabs in ONE script run ────────────────────────
+#
+# These used to be two Streamlit pages. Switching pages tears down one
+# script and runs the other from scratch, so the analysis screen lost its
+# state every time and both reloaded from zero. As tabs they are part of
+# the same run: switching is client-side, with no server round trip, and
+# whatever you typed on either screen is still there when you come back.
+#
+# The cost is that a rerun renders both panes. That is affordable only
+# because every read on both sides is cached now (4762ca2, 7410bf9) —
+# without that this would be a large regression, not an improvement.
+tab_analysis, tab_portfolio = st.tabs(["📈 Analysis", "💼 Portfolio"])
+
+# Filled FIRST, though it is displayed second. The analysis body below
+# ends in st.stop() on several paths, and st.stop() halts the entire
+# script run — anything not already written would simply never appear.
+# Tab order in the UI comes from the labels above, not from fill order.
+with tab_portfolio:
+    import portfolio_view
+    portfolio_view.render(_USER_ID)
+
+# Everything below belongs to the analysis tab. The container is entered
+# explicitly instead of with a `with` block so that ~1,100 lines of
+# existing top-level code keep their current indentation: indenting them
+# would also indent the multi-line strings inside, and four extra spaces
+# turns Markdown into a code block.
+tab_analysis.__enter__()
+
 st.title("📈 Beat the ASPP")
 st.caption("AI-Powered Stock Evaluation · Technical + Fundamental + Sentiment")
 
