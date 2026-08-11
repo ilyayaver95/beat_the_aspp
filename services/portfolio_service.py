@@ -16,6 +16,7 @@ uses a plain TTLCache with the same 30-second window.
 from __future__ import annotations
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import yfinance as yf
 from cachetools import TTLCache
@@ -57,14 +58,31 @@ def fetch_prices(tickers: tuple[str, ...]) -> dict[str, float]:
             else:
                 missing.append(tkr)
 
-    for tkr in missing:
+    if not missing:
+        return prices
+
+    def _one(tkr: str) -> tuple[str, float]:
         try:
             info = yf.Ticker(tkr).fast_info
             price = (getattr(info, "last_price", None)
                      or getattr(info, "previous_close", None))
-            value = float(price) if price else 0.0
+            return tkr, (float(price) if price else 0.0)
         except Exception:
-            value = 0.0
+            return tkr, 0.0
+
+    # These are network round trips, not computation, so they overlap.
+    # Fetched one at a time, a 17-holding portfolio spent ~7.7s waiting —
+    # on every page load the 30s cache had expired.
+    #
+    # Capped at 8: Yahoo rate-limits, and one portfolio should not open a
+    # connection per holding.
+    if len(missing) == 1:
+        results = [_one(missing[0])]
+    else:
+        with ThreadPoolExecutor(max_workers=min(8, len(missing))) as pool:
+            results = list(pool.map(_one, missing))
+
+    for tkr, value in results:
         prices[tkr] = value
         if value:
             with _PRICE_LOCK:
@@ -95,11 +113,33 @@ def build_snapshot(user_id: int) -> tuple[list[dict], dict, dict]:
     summary   — portfolio totals: value, invested, gain, return %, cash.
     meta      — the user's baseline row (free_cash, as_of_date).
     """
-    meta = get_meta(user_id)
-    transfers = get_transfer_totals(user_id)
-    baseline = {p["ticker"]: p for p in get_positions(user_id)}
-    trade_tickers = {t["ticker"] for t in get_all_trades(user_id)}
-    all_tickers = sorted(set(baseline.keys()) | trade_tickers)
+    # Four independent reads, each a ~630ms round trip to a remote
+    # database. Run sequentially that is 2.5s of pure waiting before any
+    # work starts; they do not depend on each other, so overlap them.
+    # SQLAlchemy hands each thread its own pooled connection.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_meta      = pool.submit(get_meta, user_id)
+        f_transfers = pool.submit(get_transfer_totals, user_id)
+        f_positions = pool.submit(get_positions, user_id)
+        f_trades    = pool.submit(get_all_trades, user_id)
+        meta       = f_meta.result()
+        transfers  = f_transfers.result()
+        positions_rows = f_positions.result()
+        all_trades = f_trades.result()
+
+    baseline = {p["ticker"]: p for p in positions_rows}
+
+    # Group the trades we already fetched instead of re-querying per
+    # ticker below. get_all_trades returns them newest-first; the position
+    # maths walks them chronologically, so each group is re-sorted ascending
+    # by (date, id) — the exact ORDER BY get_trades_for_ticker used.
+    trades_by_ticker: dict[str, list[dict]] = {}
+    for tr in all_trades:
+        trades_by_ticker.setdefault(tr["ticker"], []).append(tr)
+    for group in trades_by_ticker.values():
+        group.sort(key=lambda r: (r["trade_date"], r["id"]))
+
+    all_tickers = sorted(set(baseline.keys()) | set(trades_by_ticker))
 
     baseline_cost_basis = sum(
         b["quantity"] * b["avg_cost_per_share"] for b in baseline.values()
@@ -141,7 +181,10 @@ def build_snapshot(user_id: int) -> tuple[list[dict], dict, dict]:
         b = baseline.get(tkr)
         b_qty = b["quantity"]           if b else 0.0
         b_avg = b["avg_cost_per_share"] if b else 0.0
-        trades = get_trades_for_ticker(user_id, tkr)
+        # Was get_trades_for_ticker(user_id, tkr) — one round trip per
+        # holding. With 17 positions that was 17 extra queries, ~10.7s of
+        # pure latency, for rows get_all_trades had already returned.
+        trades = trades_by_ticker.get(tkr, [])
 
         pos = compute_combined_position(b_qty, b_avg, trades)
         pos["ticker"] = tkr
