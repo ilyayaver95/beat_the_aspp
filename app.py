@@ -437,7 +437,9 @@ with st.sidebar:
 
             if col_btn.button(fav, key=f"fav_{fav}", use_container_width=True):
                 st.session_state["selected_ticker"] = fav
-                st.session_state.pop("view_cache", None)
+                # Deliberately does NOT clear the view any more. Views are
+                # kept per ticker, so switching shows that ticker's own
+                # report instead of throwing away the one you just ran.
                 st.rerun()
 
             # Toggle scan on/off — green when active, default when off
@@ -491,8 +493,8 @@ with st.sidebar:
                 "report. Each ticker uses the LLM provider selected on the right."
             ),
         ):
-            # Clear any other view so the grid takes over the main area.
-            st.session_state.pop("view_cache", None)
+            # The grid takes over the main area. Per-ticker views are left
+            # alone so they are still there when you come back to a ticker.
             st.session_state.pop("scan_results", None)
             st.session_state["scanning_tickers"] = set()
             st.session_state["show_favorites_grid"] = True
@@ -1343,23 +1345,31 @@ with col_fav:
             st.success(f"{ticker} added to favorites!")
             st.rerun()
 
-# ── If the ticker changed, clear any pinned cache view ────────────
-pinned = st.session_state.get("view_cache")
-if pinned and pinned.get("ticker") != ticker:
-    st.session_state.pop("view_cache", None)
-    pinned = None
+# ── The report on screen, remembered PER TICKER ───────────────────
+#
+# This used to be a single slot that was emptied whenever the ticker
+# changed, so analysing one ticker and clicking another threw the result
+# away. Keyed by ticker, each one keeps its own last view and switching
+# back brings it straight up.
+_views: dict = st.session_state.setdefault("view_by_ticker", {})
+pinned = _views.get(ticker)
 
-# ── "View latest" button pressed — pin it in session state ────────
+# ── "View latest" button pressed — pin it for this ticker ─────────
 if view_clicked and latest_path:
-    st.session_state["view_cache"] = {
-        "ticker": ticker,
-        "date": latest_date,
-        "html_path": latest_path,
-    }
-    pinned = st.session_state["view_cache"]
+    pinned = {"ticker": ticker, "date": latest_date, "html_path": latest_path}
+    _views[ticker] = pinned
 
 # ── Show pinned cached report (persists across reruns) ────────────
 if pinned and not run_clicked:
+    if pinned.get("verdict"):
+        _icon = {"STRONG BUY": "🟢", "BUY": "🟩", "HOLD": "🟡",
+                 "SELL": "🟠", "STRONG SELL": "🔴"}.get(pinned["verdict"], "⚪")
+        st.success(
+            f"{_icon} **{pinned['verdict']}** &nbsp;|&nbsp; "
+            f"Score: **{pinned['composite_score']:.1f}/10** &nbsp;|&nbsp; "
+            f"Confidence: **{pinned['confidence_pct']:.0f}%** &nbsp;|&nbsp; "
+            f"Horizon: **{pinned['time_horizon']}**"
+        )
     st.info(
         f"📂 Showing saved analysis for **{pinned['ticker']}** "
         f"from **{pinned['date']}**. "
@@ -1376,7 +1386,7 @@ if pinned and not run_clicked:
         )
         if chosen_date != pinned["date"]:
             chosen_path = next(p for d, p in saved_reports if d == chosen_date)
-            st.session_state["view_cache"] = {
+            _views[ticker] = {
                 "ticker": ticker,
                 "date": chosen_date,
                 "html_path": chosen_path,
@@ -1574,8 +1584,9 @@ if run_clicked and ticker:
         )
         st.stop()
 
-    # Clear any pinned cache so the new result is shown cleanly.
-    st.session_state.pop("view_cache", None)
+    # A fresh run supersedes whatever was pinned for THIS ticker; other
+    # tickers' views are untouched.
+    st.session_state.setdefault("view_by_ticker", {}).pop(ticker, None)
 
     with st.status(f"Analyzing **{ticker}**...", expanded=True) as status:
         st.write("🔄 Running 3 agents (technical · fundamental · sentiment)...")
@@ -1617,6 +1628,20 @@ if run_clicked and ticker:
             st.session_state["last_run_tokens"] = _run_tokens
             # Invalidate the 24h/total cache so it refreshes
             st.session_state.pop("cost_24h_cache", None)
+            # Remember it for this ticker. It was previously rendered only
+            # inside `if run_clicked:`, which is true for a single rerun, so
+            # any later click — including selecting another ticker — dropped
+            # the report you had just waited for.
+            if html_path:
+                st.session_state.setdefault("view_by_ticker", {})[ticker] = {
+                    "ticker": ticker,
+                    "date": datetime.now().strftime("%Y-%m-%d"),
+                    "html_path": html_path,
+                    "verdict": report.verdict,
+                    "composite_score": report.composite_score,
+                    "confidence_pct": report.confidence_pct,
+                    "time_horizon": report.time_horizon,
+                }
             status.update(label=f"✅ Analysis complete for **{ticker}**", state="complete")
         except ConnectionError as e:
             status.update(label="❌ Connection error", state="error")
