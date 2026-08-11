@@ -54,6 +54,22 @@ _PCACHE_LOCK = threading.Lock()
 # Quotes older than this are not worth showing even as placeholders.
 _DB_STALE_LIMIT_S = 15 * 60
 
+# Symbols the user writes one way and Yahoo spells another. BTCUSD was
+# failing EVERY quote fetch — and because failures are deliberately not
+# cached, that one symbol re-paid a ~1.5s dead Yahoo lookup on every
+# grid request.
+_YAHOO_ALIASES = {
+    "BTCUSD": "BTC-USD",
+    "ETHUSD": "ETH-USD",
+    "SOLUSD": "SOL-USD",
+}
+
+# Failures ARE remembered briefly on the stale_ok path, so a symbol
+# Yahoo genuinely does not know cannot tax every grid open. 60s keeps
+# the strict money path's retry-next-call semantics intact — snapshot
+# never consults this.
+_FAILED: TTLCache = TTLCache(maxsize=256, ttl=60)
+
 
 def _ensure_price_cache() -> None:
     global _PCACHE_READY
@@ -149,6 +165,13 @@ def fetch_prices(tickers: tuple[str, ...], stale_ok: bool = False) -> dict[str, 
                 missing.append(tkr)
 
     if stale_ok and missing:
+        # Known-dead symbols are answered 0.0 without touching Yahoo.
+        dead = [t for t in missing if t in _FAILED]
+        for t in dead:
+            prices[t] = 0.0
+        missing = [t for t in missing if t not in _FAILED]
+        if not missing:
+            return prices
         # Memory first, then the shared table — one query answers every
         # ticker a previous instance has ever priced recently.
         unknown = [t for t in missing if t not in _LAST_KNOWN]
@@ -181,7 +204,7 @@ def fetch_prices(tickers: tuple[str, ...], stale_ok: bool = False) -> dict[str, 
 
     def _one(tkr: str) -> tuple[str, float]:
         try:
-            info = yf.Ticker(tkr).fast_info
+            info = yf.Ticker(_YAHOO_ALIASES.get(tkr, tkr)).fast_info
             price = (getattr(info, "last_price", None)
                      or getattr(info, "previous_close", None))
             return tkr, (float(price) if price else 0.0)
@@ -202,6 +225,8 @@ def fetch_prices(tickers: tuple[str, ...], stale_ok: bool = False) -> dict[str, 
 
     for tkr, value in results:
         prices[tkr] = value
+        if not value:
+            _FAILED[tkr] = True
         if value:
             with _PRICE_LOCK:
                 _PRICE_CACHE[tkr] = value
