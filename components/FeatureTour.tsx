@@ -172,8 +172,11 @@ export function FeatureTour() {
     const measure = () => {
       if (targetRef.current) setRect(targetRef.current.getBoundingClientRect());
     };
-    // Two frames: one for the scroll to land, one for layout to settle.
-    requestAnimationFrame(() => requestAnimationFrame(measure));
+    // Synchronous on purpose: scrollIntoView with behavior:"auto" has
+    // already finished by the next line, so the rect is correct NOW.
+    // The rAF version of this never ran in occluded windows — Chrome
+    // throttles rAF to zero there — leaving the tour active but blank.
+    measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, [idx, live, stop]);
