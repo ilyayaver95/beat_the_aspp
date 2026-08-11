@@ -34,14 +34,16 @@ export async function requestCode(
     );
 
     if (!res.delivered) {
-      // A code exists but there is no way to send it. Say so plainly
-      // rather than leaving someone waiting for an email forever.
+      // There is no way to send the code (the platform blocks SMTP and
+      // no email API is configured yet). Say so in words meant for the
+      // person reading them — an end user cannot set env vars, but they
+      // can ask the owner, who can mint them a code by hand.
       return {
         stage: "request",
         error:
-          "Email delivery is not configured on the server, so the code " +
-          "could not be sent. Add SMTP_HOST, SMTP_USER and SMTP_PASSWORD " +
-          "to the environment and try again.",
+          "Email delivery isn't set up yet, so a code can't be sent " +
+          "automatically. Ask the site owner to reset your password — " +
+          "they can give you a reset code to enter below.",
       };
     }
   } catch (err) {
