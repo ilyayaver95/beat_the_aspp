@@ -51,7 +51,7 @@ function Status({ msg }: { msg: { ok?: string; error?: string } | null }) {
   return (
     <p
       role="status"
-      className="rounded-ctl border border-emerald-900/60 bg-emerald-950/40 px-3 py-2.5 text-body text-emerald-300"
+      className="rounded-ctl border border-gain/30 bg-gain/10 px-3 py-2.5 text-body text-gain"
     >
       {msg.ok}
     </p>
@@ -350,7 +350,10 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
             </p>
           </div>
 
-          <p className="rounded-ctl border border-amber-400/20 bg-amber-400/8 px-3 py-2.5 text-caption leading-relaxed text-amber-200/90">
+          {/* text-signal, not a fixed amber: the raw palette class was
+              light-amber text on an amber wash — unreadable on the light
+              theme, where the signal token darkens itself. */}
+          <p className="rounded-ctl border border-signal/25 bg-signal-wash px-3 py-2.5 text-caption leading-relaxed text-signal">
             A <strong>localhost</strong> address only works when you run the
             Streamlit app on the same machine as the model. This deployed app
             runs on Vercel&apos;s servers and cannot reach your device — for

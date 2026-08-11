@@ -25,7 +25,7 @@ export function ChangePasswordForm() {
       {state.ok && (
         <p
           role="status"
-          className="rounded-ctl border border-emerald-900/60 bg-emerald-950/40 px-3 py-2.5 text-body text-emerald-300"
+          className="rounded-ctl border border-gain/30 bg-gain/10 px-3 py-2.5 text-body text-gain"
         >
           {state.ok}
         </p>

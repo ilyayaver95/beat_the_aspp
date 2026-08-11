@@ -22,7 +22,7 @@ const submit =
 function Alert({ kind, children }: { kind: "error" | "info"; children: string }) {
   const cls =
     kind === "error"
-      ? "border-red-900 bg-red-950/60 text-loss"
+      ? "border-loss/40 bg-loss/10 text-loss"
       : "border-line bg-app text-ink";
   return (
     <p

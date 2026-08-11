@@ -149,15 +149,15 @@ export function AnalysisReport({ analysis }: { analysis: Analysis }) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         {f.bull_case && (
-          <section className="rounded-card border border-emerald-500/20 bg-emerald-500/5 p-5">
-            <h3 className="mb-2 text-caption font-semibold tracking-wide text-emerald-400 uppercase">
+          <section className="rounded-card border border-gain/25 bg-gain/8 p-5">
+            <h3 className="mb-2 text-caption font-semibold tracking-wide text-gain uppercase">
               Bull case
             </h3>
             <p className="text-body leading-relaxed text-ink">{f.bull_case}</p>
           </section>
         )}
         {f.bear_case && (
-          <section className="rounded-card border border-red-500/20 bg-red-500/5 p-5">
+          <section className="rounded-card border border-loss/25 bg-loss/8 p-5">
             <h3 className="mb-2 text-caption font-semibold tracking-wide text-loss uppercase">
               Bear case
             </h3>
