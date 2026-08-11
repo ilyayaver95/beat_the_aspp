@@ -78,6 +78,16 @@ def _c_transfers(user_id: int):
     return get_all_transfers(user_id)
 
 
+@st.cache_data(ttl=30, show_spinner=False)
+def _c_transfer_totals(user_id: int):
+    return get_transfer_totals(user_id)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _c_ticker_trades(user_id: int, ticker: str):
+    return get_trades_for_ticker(user_id, ticker)
+
+
 def _invalidate() -> None:
     """
     Drop every cached read after a write.
@@ -89,7 +99,8 @@ def _invalidate() -> None:
     the totals go stale.
     """
     clear_price_cache()
-    for f in (_c_snapshot, _c_meta, _c_positions, _c_trades, _c_transfers):
+    for f in (_c_snapshot, _c_meta, _c_positions, _c_trades, _c_transfers,
+              _c_transfer_totals, _c_ticker_trades):
         f.clear()
 
 
@@ -354,7 +365,7 @@ def render(user_id: int) -> None:
         )
 
         if pic_ticker:
-            ticker_trades = list(get_trades_for_ticker(_USER_ID, pic_ticker))
+            ticker_trades = list(_c_ticker_trades(_USER_ID, pic_ticker))
             # If we have a baseline holding, prepend a synthetic BUY on the
             # baseline date so the chart shows the starting point.
             if pic_ticker in _baseline_positions:
@@ -845,7 +856,7 @@ def render(user_id: int) -> None:
                             st.success("Changes saved.")
                             st.rerun()
                 else:
-                    totals = get_transfer_totals(_USER_ID)
+                    totals = _c_transfer_totals(_USER_ID)
                     st.caption(
                         f"In: **{_fmt_currency(totals['total_in'])}**  ·  "
                         f"Out: **{_fmt_currency(totals['total_out'])}**  ·  "

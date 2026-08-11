@@ -97,7 +97,7 @@ def _apply_user_keys(user_id: int | None = None) -> None:
     uid = user_id or st.session_state.get("_uid")
     if uid:
         try:
-            saved = auth_db.get_api_keys(uid)
+            saved = _api_keys_for(uid)
         except Exception:
             pass
 
@@ -149,6 +149,30 @@ def _favorites_for(user_id: int) -> list[str]:
     invalidating there is sufficient.
     """
     return auth_db.get_favorites(user_id)
+
+
+# Account settings, read on every rerun to draw the sidebar. Three
+# separate round trips measured ~2.0s per interaction for values that
+# change only when the user saves them.
+@st.cache_data(ttl=300, show_spinner=False)
+def _api_keys_for(user_id: int):
+    return auth_db.get_api_keys(user_id)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _telegram_for(user_id: int):
+    return auth_db.get_telegram_credentials(user_id)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _local_llm_for(user_id: int):
+    return auth_db.get_local_llm(user_id)
+
+
+def _invalidate_account() -> None:
+    """Call after any write to account settings."""
+    for f in (_api_keys_for, _telegram_for, _local_llm_for):
+        f.clear()
 
 
 def load_favorites() -> list[str]:
@@ -246,7 +270,7 @@ with st.sidebar:
     # Saved on the account, not just the session: the same keys are used
     # by the web app, and a session-only key had to be re-pasted on every
     # rerun. A blank box means "leave the saved key alone".
-    _saved_keys = auth_db.get_api_keys(_USER_ID)
+    _saved_keys = _api_keys_for(_USER_ID)
     st.session_state["_uid"] = _USER_ID
 
     _deployer = {
@@ -261,6 +285,7 @@ with st.sidebar:
     def _save_keys() -> None:
         """Persist whatever was typed; blanks keep the stored value."""
         try:
+            _invalidate_account()
             auth_db.set_api_keys(
                 _USER_ID,
                 anthropic_key=st.session_state.get("user_anthropic_key", "").strip()
@@ -309,7 +334,7 @@ with st.sidebar:
             )
 
     # ── Telegram alerts (per-user, saved in DB) ────────────────────
-    _tg_token_saved, _tg_chat_saved = auth_db.get_telegram_credentials(_USER_ID)
+    _tg_token_saved, _tg_chat_saved = _telegram_for(_USER_ID)
     _tg_configured = bool(_tg_token_saved and _tg_chat_saved)
     with st.expander(
         "📱 Telegram Alerts" + (" ✅" if _tg_configured else ""),
@@ -350,6 +375,7 @@ with st.sidebar:
 
         if col_save.button("💾 Save", use_container_width=True, key="tg_save_btn"):
             try:
+                _invalidate_account()
                 auth_db.set_telegram_credentials(
                     _USER_ID,
                     st.session_state.get("tg_bot_token_input", ""),
@@ -387,6 +413,7 @@ with st.sidebar:
             disabled=not _tg_configured,
         ):
             auth_db.clear_telegram_credentials(_USER_ID)
+            _invalidate_account()
             st.session_state.pop("tg_bot_token_input", None)
             st.session_state.pop("tg_chat_id_input", None)
             st.rerun()
@@ -1226,7 +1253,7 @@ with col3:
     elif provider == "local":
         # Endpoint and model are stored on the account, so the same
         # settings are used here and in the web app.
-        _local = auth_db.get_local_llm(_USER_ID)
+        _local = _local_llm_for(_USER_ID)
         local_url = st.text_input(
             "**Endpoint**",
             value=_local["base_url"] or "http://localhost:1234/v1",
@@ -1243,6 +1270,7 @@ with col3:
            (ollama_model or "").strip() != (_local["model"] or ""):
             try:
                 auth_db.set_local_llm(_USER_ID, local_url, ollama_model)
+                _invalidate_account()
             except ValueError as e:
                 st.error(str(e))
 
