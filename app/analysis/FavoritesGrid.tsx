@@ -119,7 +119,7 @@ export function FavoritesGrid({
   return (
     <>
       <ProgressTape active={scanning !== null} />
-    <section>
+    <section data-tour="watchlist">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
         <h2 className="text-caption font-semibold tracking-wide text-muted uppercase">
           Watchlist <span className="text-faint">{rows.length}</span>
@@ -141,6 +141,7 @@ export function FavoritesGrid({
           ) : (
             <button
               type="button"
+              data-tour="scan"
               onClick={scanAll}
               disabled={rows.length === 0 || pending}
               className="min-h-[34px] rounded-ctl bg-raised px-3 text-caption font-medium text-ink transition-colors hover:bg-raised disabled:opacity-50"

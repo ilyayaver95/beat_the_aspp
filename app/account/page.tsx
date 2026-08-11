@@ -64,7 +64,7 @@ export default async function AccountPage() {
           </dl>
         </section>
 
-        <section className="rounded-card border border-line bg-surface p-4">
+        <section data-tour="password" className="rounded-card border border-line bg-surface p-4">
           <h2 className="mb-4 text-caption font-semibold uppercase tracking-wide text-muted">
             Change password
           </h2>

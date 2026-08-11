@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import { auth, signOut } from "@/auth";
 import { BottomNav } from "@/components/BottomNav";
+import { FeatureTour } from "@/components/FeatureTour";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { currency, percent } from "@/lib/format";
 import { PyApiError, pyFetch } from "@/lib/pyapi";
@@ -52,7 +53,10 @@ export default async function HomePage() {
             </p>
           </div>
           <div className="flex items-center gap-1">
-            <ThemeToggle />
+            <FeatureTour />
+            <span data-tour="theme">
+              <ThemeToggle />
+            </span>
             <form action={doSignOut}>
               <button className="rounded-ctl px-3 py-2 text-body text-muted transition-colors hover:bg-wash hover:text-ink">
                 Log out
@@ -74,6 +78,7 @@ export default async function HomePage() {
           {/* Portfolio — live, with the headline number inline. */}
           <Link
             href="/portfolio"
+            data-tour="portfolio-card"
             className="group rounded-card border border-line bg-surface p-5 transition-colors hover:border-line-strong"
           >
             <div className="relative">
@@ -124,6 +129,7 @@ export default async function HomePage() {
           {/* Analysis — three agents plus synthesis, per ticker. */}
           <Link
             href="/analysis"
+            data-tour="analysis-card"
             className="group rounded-card border border-line bg-surface p-5 transition-colors hover:border-line-strong"
           >
             <div className="mb-3 flex items-center gap-2">
@@ -156,6 +162,7 @@ export default async function HomePage() {
 
         <Link
           href="/account"
+          data-tour="account-link"
           className="mt-3 flex items-center justify-between rounded-card border border-line bg-surface px-5 py-4 transition-colors hover:border-line-strong"
         >
           <span className="text-body font-medium text-ink">Account</span>

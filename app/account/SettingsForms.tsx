@@ -148,7 +148,7 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
   return (
     <div className="space-y-4">
       {/* ── API keys ──────────────────────────────────────────── */}
-      <section className="rounded-card border border-line bg-surface p-5">
+      <section data-tour="keys" className="rounded-card border border-line bg-surface p-5">
         <h2 className="text-caption font-semibold tracking-wide text-muted uppercase">
           Your API keys
         </h2>
@@ -293,7 +293,7 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
       </section>
 
       {/* ── Self-hosted model ─────────────────────────────────── */}
-      <section className="rounded-card border border-line bg-surface p-5">
+      <section data-tour="local-model" className="rounded-card border border-line bg-surface p-5">
         <h2 className="text-caption font-semibold tracking-wide text-muted uppercase">
           Local model{" "}
           {settings?.local_base_url && (
@@ -363,7 +363,7 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
       </section>
 
       {/* ── Telegram ──────────────────────────────────────────── */}
-      <section className="rounded-card border border-line bg-surface p-5">
+      <section data-tour="telegram" className="rounded-card border border-line bg-surface p-5">
         <h2 className="text-caption font-semibold tracking-wide text-muted uppercase">
           Telegram alerts{" "}
           {settings?.telegram_configured && (

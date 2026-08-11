@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { BottomNav } from "@/components/BottomNav";
+import { FeatureTour } from "@/components/FeatureTour";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
 /**
@@ -84,6 +85,7 @@ export function AppShell({
                 </Link>
               ))}
             </nav>
+            <FeatureTour />
             <ThemeToggle />
           </div>
         </div>

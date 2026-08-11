@@ -147,7 +147,7 @@ export function AnalysisClient({
     <>
       <ProgressTape active={running} />
     <div className="space-y-4">
-      <section className="rounded-card border border-line bg-surface p-4">
+      <section data-tour="run" className="rounded-card border border-line bg-surface p-4">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -177,7 +177,7 @@ export function AnalysisClient({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1 rounded-ctl bg-app p-1">
+            <div data-tour="provider" className="flex flex-wrap gap-1 rounded-ctl bg-app p-1">
               {providers.map((p) => (
                 <button
                   key={p.id}

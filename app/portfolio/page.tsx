@@ -60,14 +60,16 @@ export default async function PortfolioPage() {
   return (
     <AppShell title="Portfolio" subtitle={subtitle} backHref="/">
       <div className="space-y-4">
+        <div data-tour="hero">
         <HeroValue
           value={currency(summary.total_value)}
           delta={currency(summary.total_gain)}
           deltaPct={percent(summary.total_return_pct)}
           tone={summary.total_gain}
         />
+        </div>
 
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <section data-tour="tiles" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatTile label="Invested" value={currency(summary.total_invested)} />
           <StatTile label="Free cash" value={currency(summary.free_cash)} />
           <StatTile
@@ -82,11 +84,13 @@ export default async function PortfolioPage() {
           />
         </section>
 
+        <div data-tour="positions">
         <PositionsTable
           positions={open}
           title="Open positions"
           emptyText="No open positions yet. Add a trade below to get started."
         />
+        </div>
 
         <section className="grid gap-4 lg:grid-cols-2">
           <AllocationDonut
@@ -102,6 +106,7 @@ export default async function PortfolioPage() {
           />
         </section>
 
+        <div data-tour="trade-picture">
         <TradePictureSection
           tickers={Array.from(
             new Set([
@@ -110,16 +115,19 @@ export default async function PortfolioPage() {
             ]),
           ).sort()}
         />
+        </div>
 
         {/* The Add tab in the bottom nav jumps here. */}
-        <section id="add" className="scroll-mt-24">
+        <section id="add" data-tour="add" className="scroll-mt-24">
           <h2 className="mb-2 px-1 text-caption font-semibold tracking-wide text-muted uppercase">
             Record activity
           </h2>
           <TradeForms today={today} />
         </section>
 
-        <HistoryTables trades={trades} transfers={transfers} />
+        <div data-tour="history">
+          <HistoryTables trades={trades} transfers={transfers} />
+        </div>
 
         {closed.length > 0 && (
           <PositionsTable
