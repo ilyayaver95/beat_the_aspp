@@ -404,6 +404,11 @@ def reset_request(body: ResetRequestIn, _: None = SecretOnly) -> dict:
             "your password has not changed."
         ),
     )
+    if not result.get("sent"):
+        # Server log only — the API response must stay a bare boolean so
+        # SMTP internals never reach a browser. Without this line the
+        # actual failure (auth? blocked port? DNS?) is invisible.
+        print(f"[reset-request] send failed: {result.get('error')}")
     return {"ok": True, "delivered": bool(result.get("sent"))}
 
 
