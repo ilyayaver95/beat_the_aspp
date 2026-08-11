@@ -173,6 +173,9 @@ def health() -> dict:
         "ok": True,
         "dialect": engine.dialect.name,
         "database": engine.url.database,
+        # Whether password-reset email can be sent — distinguishes "env
+        # vars not reaching the function" from "SMTP login failing".
+        "email_configured": email_sender.is_configured(),
     }
 
 
