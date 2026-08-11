@@ -40,8 +40,86 @@ _PRICE_LOCK = threading.Lock()
 # Last-known price per ticker, never expiring. Only consulted when the
 # caller opts in with stale_ok — the favourites grid would rather show a
 # minute-old quote instantly than block its first paint on Yahoo.
+#
+# Backed by a tiny table as well as this dict: on Vercel each Fluid
+# instance starts with empty memory, so a dict-only layer meant every
+# fresh instance still paid ~23 Yahoo round trips (~2.6s measured) on
+# its first grid open. The table makes any instance's refresh serve all
+# of them, in one SELECT.
 _LAST_KNOWN: dict[str, float] = {}
 _REFRESHING = threading.Event()
+_PCACHE_READY = False
+_PCACHE_LOCK = threading.Lock()
+
+# Quotes older than this are not worth showing even as placeholders.
+_DB_STALE_LIMIT_S = 15 * 60
+
+
+def _ensure_price_cache() -> None:
+    global _PCACHE_READY
+    if _PCACHE_READY:
+        return
+    with _PCACHE_LOCK:
+        if _PCACHE_READY:
+            return
+        try:
+            from sqlalchemy import text as _text
+            from db import get_engine
+            with get_engine().begin() as conn:
+                conn.execute(_text(
+                    "CREATE TABLE IF NOT EXISTS price_cache ("
+                    "  ticker VARCHAR(16) PRIMARY KEY,"
+                    "  price DOUBLE PRECISION NOT NULL,"
+                    "  fetched_at TIMESTAMP NOT NULL)"
+                ))
+        except Exception:
+            pass  # cache is an optimisation; its absence must not break quotes
+        _PCACHE_READY = True
+
+
+def _db_last_known(tickers: list[str]) -> dict[str, float]:
+    """Recent-enough cached prices for these tickers, one query."""
+    _ensure_price_cache()
+    try:
+        from sqlalchemy import bindparam, text as _text
+        from db import get_engine
+        from datetime import datetime, timedelta, timezone
+        cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(
+            seconds=_DB_STALE_LIMIT_S
+        )
+        with get_engine().begin() as conn:
+            rows = conn.execute(
+                _text("SELECT ticker, price, fetched_at FROM price_cache "
+                      "WHERE ticker IN :ts")
+                .bindparams(bindparam("ts", expanding=True)),
+                {"ts": tickers},
+            ).all()
+        return {t: float(pr) for t, pr, at in rows if at and at >= cutoff}
+    except Exception:
+        return {}
+
+
+def _db_store_prices(prices: dict[str, float]) -> None:
+    _ensure_price_cache()
+    try:
+        from sqlalchemy import text as _text
+        from db import get_engine
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        params = [{"t": t, "p": v, "at": now} for t, v in prices.items() if v]
+        if not params:
+            return
+        with get_engine().begin() as conn:
+            # executemany: one round trip for the whole batch, not one
+            # per ticker.
+            conn.execute(_text(
+                "INSERT INTO price_cache (ticker, price, fetched_at) "
+                "VALUES (:t, :p, :at) "
+                "ON CONFLICT (ticker) DO UPDATE SET "
+                "  price = EXCLUDED.price, fetched_at = EXCLUDED.fetched_at"
+            ), params)
+    except Exception:
+        pass
 
 
 def fetch_prices(tickers: tuple[str, ...], stale_ok: bool = False) -> dict[str, float]:
@@ -71,6 +149,11 @@ def fetch_prices(tickers: tuple[str, ...], stale_ok: bool = False) -> dict[str, 
                 missing.append(tkr)
 
     if stale_ok and missing:
+        # Memory first, then the shared table — one query answers every
+        # ticker a previous instance has ever priced recently.
+        unknown = [t for t in missing if t not in _LAST_KNOWN]
+        if unknown:
+            _LAST_KNOWN.update(_db_last_known(unknown))
         known = [t for t in missing if t in _LAST_KNOWN]
         if known:
             for t in known:
@@ -123,6 +206,11 @@ def fetch_prices(tickers: tuple[str, ...], stale_ok: bool = False) -> dict[str, 
             with _PRICE_LOCK:
                 _PRICE_CACHE[tkr] = value
                 _LAST_KNOWN[tkr] = value
+
+    # Share what was fetched with every other instance.
+    fresh = {t: v for t, v in results if v}
+    if fresh:
+        _db_store_prices(fresh)
 
     return prices
 
