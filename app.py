@@ -731,64 +731,112 @@ def _fetch_card_ohlc(ticker: str):
         return None
 
 
+def _card_chart_svg(df) -> str:
+    """
+    A candlestick thumbnail as inline SVG.
+
+    This was a Plotly chart per card. Plotly is right for the full report,
+    but 23 of them meant 23 separate plotly.js instances mounting in the
+    page and ~216 KB of figure JSON — that is the redraw you could watch
+    crawling down the screen. An SVG is ~4 KB of markup the browser lays
+    out in one pass, with no JavaScript at all.
+
+    The trade is hover tooltips, which a 150px-tall thumbnail could not
+    show usefully anyway; the full chart in the report keeps Plotly.
+
+    Drawn in viewBox units so it scales to the column width, and font
+    sizes are in those same units or they would not scale with it.
+    """
+    W, H = 300.0, 150.0
+    L, R, T, B = 2.0, 40.0, 6.0, 20.0      # right/bottom gutters for labels
+    pw, ph = W - L - R, H - T - B
+
+    highs, lows = df["High"].tolist(), df["Low"].tolist()
+    opens, closes = df["Open"].tolist(), df["Close"].tolist()
+    dates = list(df.index)
+    n = len(dates)
+    hi, lo = max(highs), min(lows)
+    if hi <= lo:
+        hi, lo = hi + 1.0, lo - 1.0
+    pad = (hi - lo) * 0.06
+    hi, lo = hi + pad, lo - pad
+    span = hi - lo
+
+    y = lambda v: T + (hi - v) / span * ph
+    slot = pw / n
+    body = max(1.2, min(slot * 0.62, 7.0))
+
+    up, down = "#1a9e74", "#ef5a5a"
+    grid, ink = "rgba(128,128,128,0.28)", "rgba(128,128,128,0.95)"
+    out = []
+
+    # Horizontal price grid + right-hand labels.
+    for k in range(3):
+        v = lo + span * (k + 0.5) / 3
+        gy = y(v)
+        out.append(f"<line x1='{L:.1f}' y1='{gy:.1f}' x2='{L+pw:.1f}' y2='{gy:.1f}' "
+                   f"stroke='{grid}' stroke-width='.6'/>")
+        out.append(f"<text x='{L+pw+3:.1f}' y='{gy+3:.1f}' font-size='8' "
+                   f"fill='{ink}'>${v:,.0f}</text>")
+
+    # Vertical date grid + labels, at month boundaries where there is one.
+    marks, seen = [], set()
+    for i, d in enumerate(dates):
+        if d.month not in seen:
+            seen.add(d.month)
+            marks.append((i, d))
+    for i, d in marks[-3:]:
+        gx = L + slot * (i + 0.5)
+        out.append(f"<line x1='{gx:.1f}' y1='{T:.1f}' x2='{gx:.1f}' y2='{T+ph:.1f}' "
+                   f"stroke='{grid}' stroke-width='.6' stroke-dasharray='2 2'/>")
+        # Centred text near the left edge gets its first characters clipped
+        # ("16 Jun" rendered as "Jun"), so hold the label inside the box.
+        tx = min(max(gx, 18.0), L + pw - 18.0)
+        out.append(f"<text x='{tx:.1f}' y='{H-6:.1f}' font-size='8' fill='{ink}' "
+                   f"text-anchor='middle'>{d:%d %b}</text>")
+
+    # Candles: hollow up, filled down — direction survives colourblindness.
+    #
+    # Grouped by direction so stroke/fill are declared twice rather than
+    # once per candle, and wicks become one path per group instead of 41
+    # <line> elements. Same picture, roughly half the markup, and 23 of
+    # these go into the page at once.
+    wick = {True: [], False: []}
+    bodies = {True: [], False: []}
+    for i in range(n):
+        o, c, h, l = opens[i], closes[i], highs[i], lows[i]
+        cx = L + slot * (i + 0.5)
+        rising = c >= o
+        wick[rising].append(f"M{cx:.1f} {y(h):.1f}V{y(l):.1f}")
+        top, bot = y(max(o, c)), y(min(o, c))
+        bodies[rising].append(
+            f"<rect x='{cx-body/2:.1f}' y='{top:.1f}' width='{body:.1f}' "
+            f"height='{max(bot-top, 0.8):.1f}'/>"
+        )
+    for rising in (True, False):
+        if not bodies[rising]:
+            continue
+        col = up if rising else down
+        out.append(
+            f"<g stroke='{col}' stroke-width='.7' "
+            f"fill='{'none' if rising else col}'>"
+            f"<path d='{''.join(wick[rising])}' fill='none'/>"
+            + "".join(bodies[rising]) + "</g>"
+        )
+
+    return (f"<svg viewBox='0 0 {W:.0f} {H:.0f}' width='100%' "
+            f"style='display:block;height:auto' "
+            f"preserveAspectRatio='xMidYMid meet' aria-hidden='true'>"
+            + "".join(out) + "</svg>")
+
+
 def _render_card_chart(ticker: str) -> None:
-    """
-    A small candlestick chart with a real date axis.
-
-    Was a bare sparkline — a single line with no axes, which shows the
-    shape of the move but not its range, its volatility, or when any of
-    it happened. Candles plus a dated grid answer all three in the same
-    space.
-    """
-    import plotly.graph_objects as go
-
+    """A small candlestick chart with a date and price grid."""
     df = _fetch_card_ohlc(ticker)
     if df is None or len(df) < 2:
         st.caption("📉 no chart data")
         return
-
-    fig = go.Figure(go.Candlestick(
-        x=df.index,
-        open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"],
-        # Same convention as the full report chart: hollow up, filled down,
-        # so direction survives colourblindness rather than resting on hue.
-        increasing_line_color="#1a9e74", decreasing_line_color="#ef5a5a",
-        increasing_fillcolor="rgba(26,158,116,0.20)", decreasing_fillcolor="#ef5a5a",
-        line=dict(width=1), whiskerwidth=0.3,
-        showlegend=False,
-        hovertext=[f"{d:%d %b}" for d in df.index],
-        hoverinfo="text+y",
-    ))
-    fig.update_layout(
-        height=150,
-        margin=dict(l=0, r=34, t=6, b=0),
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        xaxis_rangeslider_visible=False,
-        showlegend=False,
-        font=dict(size=9, family="system-ui, -apple-system, sans-serif"),
-    )
-    # Neutral grey gridlines rather than a themed colour: this app runs on
-    # Streamlit's default theme, which the user can flip to dark, and a
-    # mid grey at low alpha stays legible on either surface.
-    grid = "rgba(128,128,128,0.20)"
-    tick = "rgba(128,128,128,0.95)"
-    fig.update_xaxes(
-        showgrid=True, gridcolor=grid, griddash="dot",
-        showline=False, ticks="outside", ticklen=3, tickcolor=grid,
-        tickfont=dict(size=9, color=tick), tickformat="%d %b",
-        nticks=4, fixedrange=True,
-    )
-    fig.update_yaxes(
-        showgrid=True, gridcolor=grid,
-        showline=False, side="right", nticks=4,
-        tickfont=dict(size=9, color=tick), tickprefix="$",
-        fixedrange=True,
-    )
-    st.plotly_chart(
-        fig, use_container_width=True,
-        config={"displayModeBar": False, "staticPlot": False},
-        key=f"card_chart_{ticker}",
-    )
+    st.markdown(_card_chart_svg(df), unsafe_allow_html=True)
 
 
 def _two_sentence_summary(text: str) -> str:
