@@ -98,8 +98,8 @@ function Sparkline({ points, up }: { points: { c: number }[]; up: boolean }) {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-baseline justify-between gap-3 py-1.5">
-      <dt className="text-[13px] text-ink-500">{label}</dt>
-      <dd className="tnum text-[13px] font-medium text-ink-200">{value}</dd>
+      <dt className="text-caption text-faint">{label}</dt>
+      <dd className="tnum text-caption font-medium text-ink">{value}</dd>
     </div>
   );
 }
@@ -185,19 +185,19 @@ export function QuoteModal({
         aria-modal="true"
         aria-label={`${ticker} live quote`}
         onClick={(e) => e.stopPropagation()}
-        className="pb-safe max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-ink-900 p-5 outline-none sm:rounded-3xl"
+        className="pb-safe max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-card border border-line bg-surface p-5 outline-none sm:rounded-card"
       >
         {/* Grab handle — the affordance that says "swipe me away". */}
         <div
           aria-hidden="true"
-          className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/15 sm:hidden"
+          className="mx-auto mb-4 h-1 w-10 rounded-full bg-line-strong sm:hidden"
         />
 
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-xl font-semibold text-ink-100">{ticker}</h2>
+            <h2 className="text-title font-semibold text-ink">{ticker}</h2>
             {quote?.exchange && (
-              <p className="text-[12px] text-ink-500">
+              <p className="text-caption text-faint">
                 {quote.exchange} · {quote.currency}
               </p>
             )}
@@ -206,7 +206,7 @@ export function QuoteModal({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="-mt-1 -mr-1 rounded-full p-2 text-ink-400 transition-colors hover:bg-white/8 hover:text-ink-100"
+            className="-mt-1 -mr-1 rounded-full p-2 text-muted transition-colors hover:bg-wash hover:text-ink"
           >
             <svg
               viewBox="0 0 24 24"
@@ -223,20 +223,20 @@ export function QuoteModal({
         </div>
 
         {error && (
-          <p role="alert" className="text-sm text-loss">
+          <p role="alert" className="text-body text-loss">
             {error}
           </p>
         )}
 
         {!error && !quote && (
           <div className="space-y-3">
-            <div className="h-10 w-40 animate-pulse rounded bg-white/6" />
-            <div className="h-16 animate-pulse rounded bg-white/6" />
+            <div className="h-10 w-40 animate-pulse rounded bg-wash" />
+            <div className="h-16 animate-pulse rounded bg-wash" />
           </div>
         )}
 
         {quote && !quote.ok && (
-          <p className="py-6 text-center text-sm text-ink-400">
+          <p className="py-6 text-center text-body text-muted">
             No live data for {ticker}. The symbol may be delisted, wrong, or
             Yahoo may be rate-limiting.
           </p>
@@ -244,13 +244,13 @@ export function QuoteModal({
 
         {quote?.ok && (
           <>
-            <p className="text-[34px] leading-none font-semibold tracking-tight text-ink-100">
+            <p className="text-display leading-none font-semibold tracking-tight text-ink">
               {money(quote.price)}
             </p>
-            <p className={`mt-1.5 flex items-center gap-2 text-[15px] ${tone}`}>
+            <p className={`mt-1.5 flex items-center gap-2 text-body ${tone}`}>
               <span aria-hidden="true">{up ? "▲" : "▼"}</span>
               <span className="tnum">{money(quote.change)}</span>
-              <span className="tnum rounded-full bg-white/8 px-2 py-0.5 text-[13px]">
+              <span className="tnum rounded-full bg-wash px-2 py-0.5 text-caption">
                 {quote.change_pct === null || quote.change_pct === undefined
                   ? "—"
                   : `${quote.change_pct > 0 ? "+" : ""}${quote.change_pct.toFixed(2)}%`}
@@ -270,14 +270,14 @@ export function QuoteModal({
             ].map(([label, pos, lo, hi]) =>
               pos === null ? null : (
                 <div key={label as string} className="mt-4">
-                  <div className="mb-1 flex justify-between text-[12px] text-ink-500">
+                  <div className="mb-1 flex justify-between text-caption text-faint">
                     <span className="tnum">{money(lo as number)}</span>
                     <span>{label as string}</span>
                     <span className="tnum">{money(hi as number)}</span>
                   </div>
-                  <div className="relative h-1.5 rounded-full bg-white/8">
+                  <div className="relative h-1.5 rounded-full bg-wash">
                     <div
-                      className="absolute top-1/2 h-3 w-0.5 -translate-y-1/2 rounded-full bg-ink-100"
+                      className="absolute top-1/2 h-3 w-0.5 -translate-y-1/2 rounded-full bg-ink"
                       style={{ left: `${pos as number}%` }}
                     />
                   </div>
@@ -285,7 +285,7 @@ export function QuoteModal({
               ),
             )}
 
-            <dl className="mt-4 divide-y divide-white/6 border-t border-white/6">
+            <dl className="mt-4 divide-y divide-line border-t border-line">
               <Row label="Open" value={money(quote.open)} />
               <Row label="Previous close" value={money(quote.previous_close)} />
               <Row label="Volume" value={compact(quote.volume)} />
@@ -303,7 +303,7 @@ export function QuoteModal({
               />
             </dl>
 
-            <p className="mt-3 text-center text-[11px] text-ink-600">
+            <p className="mt-3 text-center text-micro text-faint">
               Updates every 15 seconds while open.
             </p>
           </>

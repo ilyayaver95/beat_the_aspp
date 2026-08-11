@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
 
 import "./globals.css";
 
@@ -7,6 +7,20 @@ const geistSans = Geist({
   variable: "--font-geist-sans",
   subsets: ["latin"],
 });
+
+// Every financial figure is set in this face (see the tnum utility) —
+// the ledger identity lives in the numerals.
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+});
+
+/**
+ * Applies the saved theme BEFORE first paint. Runs as a blocking inline
+ * script because doing this in React means one dark frame flashing on a
+ * light-theme reload. No saved value = dark, the app's default.
+ */
+const THEME_INIT = `try{var t=localStorage.getItem("theme");if(t==="light")document.documentElement.dataset.theme="light"}catch(e){}`;
 
 export const metadata: Metadata = {
   title: "Beat the ASPP",
@@ -34,7 +48,6 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: "#070a14",
-  colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
   // Required for env(safe-area-inset-*) to report real values on a
@@ -46,7 +59,17 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geistSans.variable} h-full`}>
+    // suppressHydrationWarning: the theme script legitimately mutates
+    // <html data-theme> before React hydrates, and that one attribute
+    // difference is expected, not a bug.
+    <html
+      lang="en"
+      className={`${geistSans.variable} ${geistMono.variable} h-full`}
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
+      </head>
       <body className="min-h-full">{children}</body>
     </html>
   );

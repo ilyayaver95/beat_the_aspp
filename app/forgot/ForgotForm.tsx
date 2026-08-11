@@ -15,19 +15,19 @@ import { PasswordField } from "@/components/PasswordField";
 import { confirmReset, requestCode, type ResetState } from "./actions";
 
 const field =
-  "min-h-[48px] w-full rounded-xl border border-white/10 bg-ink-950 px-3.5 text-ink-100 outline-none transition-colors focus:border-brand-500";
+  "min-h-[48px] w-full rounded-ctl border border-line bg-app px-3.5 text-ink outline-none transition-colors focus:border-signal";
 const submit =
-  "min-h-[48px] w-full rounded-xl bg-brand-500 font-medium text-white transition hover:bg-brand-600 active:scale-[0.99] disabled:opacity-50";
+  "min-h-[48px] w-full rounded-ctl bg-signal-fill font-medium text-signal-ink transition hover:bg-signal-press active:scale-[0.99] disabled:opacity-50";
 
 function Alert({ kind, children }: { kind: "error" | "info"; children: string }) {
   const cls =
     kind === "error"
-      ? "border-red-900 bg-red-950/60 text-red-300"
-      : "border-white/10 bg-ink-950 text-ink-300";
+      ? "border-red-900 bg-red-950/60 text-loss"
+      : "border-line bg-app text-ink";
   return (
     <p
       role={kind === "error" ? "alert" : "status"}
-      className={`rounded-md border px-3 py-2 text-sm ${cls}`}
+      className={`rounded-ctl border px-3 py-2 text-body ${cls}`}
     >
       {children}
     </p>
@@ -70,7 +70,7 @@ export function ForgotForm() {
         <input type="hidden" name="email" value={state.email ?? ""} />
 
         <div>
-          <label htmlFor="code" className="mb-1.5 block text-[13px] font-medium text-ink-400">
+          <label htmlFor="code" className="mb-1.5 block text-caption font-medium text-muted">
             6-digit code
           </label>
           <input
@@ -103,8 +103,8 @@ export function ForgotForm() {
           {confPending ? "Updating…" : "Set new password"}
         </button>
 
-        <p className="text-center text-sm">
-          <Link href="/login" className="text-ink-400 transition-colors hover:text-ink-200">
+        <p className="text-center text-body">
+          <Link href="/login" className="text-muted transition-colors hover:text-ink">
             Back to sign in
           </Link>
         </p>
@@ -117,7 +117,7 @@ export function ForgotForm() {
       {state.error && <Alert kind="error">{state.error}</Alert>}
 
       <div>
-        <label htmlFor="email" className="mb-1.5 block text-[13px] font-medium text-ink-400">
+        <label htmlFor="email" className="mb-1.5 block text-caption font-medium text-muted">
           Email address
         </label>
         <input
@@ -134,8 +134,8 @@ export function ForgotForm() {
         {reqPending ? "Sending…" : "Send reset code"}
       </button>
 
-      <p className="text-center text-sm">
-        <Link href="/login" className="text-ink-400 transition-colors hover:text-ink-200">
+      <p className="text-center text-body">
+        <Link href="/login" className="text-muted transition-colors hover:text-ink">
           Back to sign in
         </Link>
       </p>

@@ -91,19 +91,19 @@ export function TradePicture({ picture }: { picture: Picture }) {
   const held = summary.total_sold_qty < summary.total_bought_qty;
 
   return (
-    <figure className="rounded-2xl border border-white/8 bg-ink-900 p-4">
+    <figure className="rounded-card border border-line bg-surface p-4">
       <figcaption className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span className="text-base font-semibold text-ink-100">{ticker}</span>
-        <span className="tnum text-[13px] text-ink-500">
+        <span className="text-base font-semibold text-ink">{ticker}</span>
+        <span className="tnum text-caption text-faint">
           avg buy {currency(summary.avg_buy_price)}
         </span>
         {summary.total_sold_qty > 0 && (
           <>
-            <span className="tnum text-[13px] text-ink-500">
+            <span className="tnum text-caption text-faint">
               avg sell {currency(summary.avg_sell_price)}
             </span>
             <span
-              className={`tnum text-[13px] ${
+              className={`tnum text-caption ${
                 summary.return_pct >= 0 ? "text-gain" : "text-loss"
               }`}
             >
@@ -112,19 +112,21 @@ export function TradePicture({ picture }: { picture: Picture }) {
           </>
         )}
         {held && (
-          <span className="rounded-full bg-white/8 px-2 py-0.5 text-[11px] text-ink-400">
+          <span className="rounded-full bg-wash px-2 py-0.5 text-micro text-muted">
             still holding
           </span>
         )}
       </figcaption>
 
       {geom === null ? (
-        <p className="py-8 text-center text-sm text-ink-500">
+        <p className="py-8 text-center text-body text-faint">
           No price history available for this window — Yahoo returned nothing.
           The averages above still come from your own trades.
         </p>
       ) : (
-        <div>
+        // chart-well: the palette inside was validated on this exact
+        // dark surface, so it does not follow the theme.
+        <div className="chart-well p-2">
           <svg
             viewBox={`0 0 ${W} ${H}`}
             className="h-auto w-full"
@@ -152,7 +154,7 @@ export function TradePicture({ picture }: { picture: Picture }) {
                   x={PAD.left - 8}
                   y={t.y + 5}
                   textAnchor="end"
-                  fontSize="15" className="fill-ink-500"
+                  fontSize="15" fill="#96a1ba"
                 >
                   {t.v.toFixed(0)}
                 </text>
@@ -173,7 +175,7 @@ export function TradePicture({ picture }: { picture: Picture }) {
             <text
               x={PAD.left}
               y={H - 9}
-              fontSize="15" className="fill-ink-500"
+              fontSize="15" fill="#96a1ba"
             >
               {series[0].d}
             </text>
@@ -181,7 +183,7 @@ export function TradePicture({ picture }: { picture: Picture }) {
               x={W - PAD.right}
               y={H - 9}
               textAnchor="end"
-              fontSize="15" className="fill-ink-500"
+              fontSize="15" fill="#96a1ba"
             >
               {series[series.length - 1].d}
             </text>
@@ -245,7 +247,7 @@ export function TradePicture({ picture }: { picture: Picture }) {
                       <text
                         x={bx + 8}
                         y={by + (m.notes ? 37 : 19)}
-                        fontSize="15" className="fill-ink-500"
+                        fontSize="15" fill="#96a1ba"
                       >
                         {m.notes ? `${m.d} · ${m.notes}` : ""}
                       </text>
@@ -258,7 +260,7 @@ export function TradePicture({ picture }: { picture: Picture }) {
         </div>
       )}
 
-      <div className="mt-2 flex items-center gap-4 text-[11px] text-ink-500">
+      <div className="mt-2 flex items-center gap-4 text-micro text-faint">
         <span className="flex items-center gap-1.5">
           <span
             aria-hidden="true"

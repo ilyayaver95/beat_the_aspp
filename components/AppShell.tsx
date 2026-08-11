@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { BottomNav } from "@/components/BottomNav";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 /**
  * components/AppShell.tsx
@@ -36,15 +37,15 @@ export function AppShell({
   children: ReactNode;
 }) {
   return (
-    <div className="min-h-dvh bg-ink-950">
-      <header className="pt-safe px-safe sticky top-0 z-30 border-b border-white/8 bg-ink-950/80 backdrop-blur-xl">
+    <div className="min-h-dvh bg-app">
+      <header className="pt-safe px-safe sticky top-0 z-30 border-b border-line bg-app/80 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             {showBack && (
               <Link
                 href={backHref}
                 aria-label="Back"
-                className="-ml-2 shrink-0 rounded-full p-2 text-ink-400 transition-colors hover:bg-white/6 hover:text-ink-100"
+                className="-ml-2 shrink-0 rounded-full p-2 text-muted transition-colors hover:bg-wash hover:text-ink"
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -61,11 +62,11 @@ export function AppShell({
               </Link>
             )}
             <div className="min-w-0">
-              <h1 className="truncate text-[19px] font-semibold tracking-tight text-ink-100">
+              <h1 className="truncate text-title font-semibold tracking-tight text-ink">
                 {title}
               </h1>
               {subtitle && (
-                <p className="truncate text-[13px] text-ink-500">{subtitle}</p>
+                <p className="truncate text-caption text-faint">{subtitle}</p>
               )}
             </div>
           </div>
@@ -77,12 +78,13 @@ export function AppShell({
                 <Link
                   key={item.href}
                   href={item.href}
-                  className="rounded-lg px-3 py-1.5 text-sm text-ink-400 transition-colors hover:bg-white/6 hover:text-ink-100"
+                  className="rounded-ctl px-3 py-1.5 text-body text-muted transition-colors hover:bg-wash hover:text-ink"
                 >
                   {item.label}
                 </Link>
               ))}
             </nav>
+            <ThemeToggle />
           </div>
         </div>
       </header>

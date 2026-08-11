@@ -19,21 +19,21 @@ import type { Position } from "@/lib/types";
 function Row({ p }: { p: Position }) {
   const tone = pnlClass(p.total_pnl);
   return (
-    <li className="flex items-center justify-between gap-3 px-4 py-3 transition-colors active:bg-white/5">
+    <li className="flex items-center justify-between gap-3 px-4 py-3 transition-colors active:bg-wash">
       <div className="min-w-0">
-        <p className="flex items-center gap-1 font-semibold text-ink-100">
+        <p className="flex items-center gap-1 font-semibold text-ink">
           {p.ticker}
           <QuoteButton ticker={p.ticker} />
         </p>
-        <p className="tnum mt-0.5 text-[13px] text-ink-500">
+        <p className="tnum mt-0.5 text-caption text-faint">
           {quantity(p.current_qty)} @ {currency(p.avg_cost_basis)}
         </p>
       </div>
       <div className="shrink-0 text-right">
-        <p className="tnum font-medium text-ink-100">
+        <p className="tnum font-medium text-ink">
           {currency(p.current_value)}
         </p>
-        <p className={`tnum mt-0.5 text-[13px] ${tone}`}>
+        <p className={`tnum mt-0.5 text-caption ${tone}`}>
           <span aria-hidden="true">{pnlIcon(p.total_pnl)}</span>{" "}
           {currency(p.total_pnl)}
           <span className="ml-1 opacity-70">{percent(p.total_pnl_pct)}</span>
@@ -55,10 +55,10 @@ export function PositionsTable({
   if (positions.length === 0) {
     return (
       <section>
-        <h2 className="mb-2 px-1 text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+        <h2 className="mb-2 px-1 text-caption font-semibold tracking-wide text-muted uppercase">
           {title}
         </h2>
-        <p className="rounded-2xl border border-white/8 bg-ink-900 px-4 py-6 text-center text-sm text-ink-500">
+        <p className="rounded-card border border-line bg-surface px-4 py-6 text-center text-body text-faint">
           {emptyText}
         </p>
       </section>
@@ -67,23 +67,23 @@ export function PositionsTable({
 
   return (
     <section>
-      <h2 className="mb-2 flex items-baseline gap-2 px-1 text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+      <h2 className="mb-2 flex items-baseline gap-2 px-1 text-caption font-semibold tracking-wide text-muted uppercase">
         {title}
-        <span className="text-ink-600 font-normal">{positions.length}</span>
+        <span className="text-faint font-normal">{positions.length}</span>
       </h2>
 
       {/* Phone */}
-      <ul className="divide-y divide-white/6 overflow-hidden rounded-2xl border border-white/8 bg-ink-900 lg:hidden">
+      <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface lg:hidden">
         {positions.map((p) => (
           <Row key={p.ticker} p={p} />
         ))}
       </ul>
 
       {/* Desktop */}
-      <div className="hidden overflow-hidden rounded-2xl border border-white/8 lg:block">
-        <table className="w-full text-sm">
+      <div className="hidden overflow-hidden rounded-card border border-line lg:block">
+        <table className="w-full text-body">
           <thead>
-            <tr className="border-b border-white/8 bg-ink-850 text-[11px] tracking-wide text-ink-500 uppercase">
+            <tr className="border-b border-line bg-raised text-micro tracking-wide text-faint uppercase">
               <th className="px-4 py-2.5 text-left font-medium">Ticker</th>
               <th className="px-4 py-2.5 text-right font-medium">Qty</th>
               <th className="px-4 py-2.5 text-right font-medium">Avg cost</th>
@@ -94,37 +94,37 @@ export function PositionsTable({
               <th className="px-4 py-2.5 text-right font-medium">Total P&amp;L</th>
             </tr>
           </thead>
-          <tbody className="bg-ink-900">
+          <tbody className="bg-surface">
             {positions.map((p) => (
               <tr
                 key={p.ticker}
-                className="border-b border-white/5 transition-colors last:border-0 hover:bg-white/4"
+                className="border-b border-line transition-colors last:border-0 hover:bg-wash"
               >
-                <td className="px-4 py-2.5 font-semibold text-ink-100">
+                <td className="px-4 py-2.5 font-semibold text-ink">
                   <span className="flex items-center gap-1">
                     {p.ticker}
                     <QuoteButton ticker={p.ticker} />
                   </span>
                 </td>
-                <td className="tnum px-4 py-2.5 text-right text-ink-300">
+                <td className="tnum px-4 py-2.5 text-right text-ink">
                   {quantity(p.current_qty)}
                 </td>
-                <td className="tnum px-4 py-2.5 text-right text-ink-400">
+                <td className="tnum px-4 py-2.5 text-right text-muted">
                   {currency(p.avg_cost_basis)}
                 </td>
-                <td className="tnum px-4 py-2.5 text-right text-ink-300">
+                <td className="tnum px-4 py-2.5 text-right text-ink">
                   {p.current_price > 0 ? (
                     currency(p.current_price)
                   ) : (
                     <span
-                      className="text-amber-400"
+                      className="text-signal"
                       title="No live price returned for this ticker"
                     >
                       n/a
                     </span>
                   )}
                 </td>
-                <td className="tnum px-4 py-2.5 text-right font-medium text-ink-100">
+                <td className="tnum px-4 py-2.5 text-right font-medium text-ink">
                   {currency(p.current_value)}
                 </td>
                 <td
@@ -142,7 +142,7 @@ export function PositionsTable({
                   className={`tnum px-4 py-2.5 text-right ${pnlClass(p.total_pnl)}`}
                 >
                   {currency(p.total_pnl)}
-                  <span className="ml-1 text-xs opacity-70">
+                  <span className="ml-1 text-micro opacity-70">
                     {percent(p.total_pnl_pct)}
                   </span>
                 </td>

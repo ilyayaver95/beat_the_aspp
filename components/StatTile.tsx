@@ -22,18 +22,18 @@ export function StatTile({
   deltaTone?: number;
 }) {
   const tone =
-    deltaTone > 0 ? "text-gain" : deltaTone < 0 ? "text-loss" : "text-ink-500";
+    deltaTone > 0 ? "text-gain" : deltaTone < 0 ? "text-loss" : "text-faint";
 
   return (
-    <div className="rounded-2xl border border-white/8 bg-ink-900 p-3.5 transition-colors hover:border-white/12">
-      <p className="text-[11px] font-medium tracking-wide text-ink-500 uppercase">
+    <div className="rounded-card border border-line bg-surface p-3.5 transition-colors hover:border-line-strong">
+      <p className="text-micro font-medium tracking-wide text-faint uppercase">
         {label}
       </p>
-      <p className="mt-1.5 text-[19px] leading-tight font-semibold text-ink-100 sm:text-xl">
+      <p className="mt-1.5 text-title leading-tight font-semibold text-ink sm:text-title">
         {value}
       </p>
       {delta && (
-        <p className={`mt-1 flex items-center gap-1 text-[13px] ${tone}`}>
+        <p className={`mt-1 flex items-center gap-1 text-caption ${tone}`}>
           <span aria-hidden="true">{pnlIcon(deltaTone)}</span>
           {delta}
         </p>
@@ -58,26 +58,21 @@ export function HeroValue({
   tone: number;
 }) {
   const toneCls =
-    tone > 0 ? "text-gain" : tone < 0 ? "text-loss" : "text-ink-400";
+    tone > 0 ? "text-gain" : tone < 0 ? "text-loss" : "text-muted";
 
   return (
-    <section className="relative overflow-hidden rounded-3xl border border-white/8 bg-gradient-to-b from-ink-850 to-ink-900 p-5 sm:p-6">
-      {/* Soft accent bloom, purely decorative. */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -right-16 h-56 w-56 rounded-full bg-brand-500/12 blur-3xl"
-      />
+    <section className="rounded-card border border-line bg-surface p-5 sm:p-6">
       <div className="relative">
-        <p className="text-[11px] font-medium tracking-wide text-ink-500 uppercase">
+        <p className="text-micro font-medium tracking-wide text-faint uppercase">
           Portfolio value
         </p>
-        <p className="mt-1 text-[38px] leading-none font-semibold tracking-tight text-ink-100 sm:text-5xl">
+        <p className="mt-1 text-display leading-none font-semibold tracking-tight text-ink sm:text-display">
           {value}
         </p>
-        <p className={`mt-2.5 flex items-center gap-2 text-[15px] ${toneCls}`}>
+        <p className={`mt-2.5 flex items-center gap-2 text-body ${toneCls}`}>
           <span aria-hidden="true">{pnlIcon(tone)}</span>
           <span className="tnum font-medium">{delta}</span>
-          <span className="rounded-full bg-white/8 px-2 py-0.5 text-[13px] tnum">
+          <span className="rounded-full bg-wash px-2 py-0.5 text-caption tnum">
             {deltaPct}
           </span>
         </p>

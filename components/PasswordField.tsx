@@ -32,7 +32,7 @@ export function PasswordField({
 
   return (
     <div>
-      <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-ink-400">
+      <label htmlFor={id} className="mb-1.5 block text-caption font-medium text-muted">
         {label}
       </label>
       <div className="relative">
@@ -43,14 +43,14 @@ export function PasswordField({
           autoComplete={autoComplete}
           required={required}
           minLength={minLength}
-          className="min-h-[48px] w-full rounded-xl border border-white/10 bg-ink-950 px-3.5 pr-16 text-ink-100 outline-none transition-colors focus:border-brand-500"
+          className="min-h-[48px] w-full rounded-ctl border border-line bg-app px-3.5 pr-16 text-ink outline-none transition-colors focus:border-signal"
         />
         <button
           type="button"
           onClick={() => setVisible((v) => !v)}
           aria-pressed={visible}
           aria-label={visible ? "Hide password" : "Show password"}
-          className="absolute inset-y-0 right-0 px-4 text-[13px] font-medium text-ink-500 transition-colors hover:text-ink-200"
+          className="absolute inset-y-0 right-0 px-4 text-caption font-medium text-faint transition-colors hover:text-ink"
         >
           {visible ? "Hide" : "Show"}
         </button>

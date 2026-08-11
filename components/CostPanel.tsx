@@ -38,12 +38,12 @@ const tok = (n: number) =>
 
 function Col({ label, b }: { label: string; b: Bucket }) {
   return (
-    <div className="rounded-xl border border-white/8 bg-ink-950 p-3">
-      <p className="text-[11px] tracking-wide text-ink-500 uppercase">{label}</p>
-      <p className="tnum mt-1 text-[19px] font-semibold text-ink-100">
+    <div className="rounded-ctl border border-line bg-app p-3">
+      <p className="text-micro tracking-wide text-faint uppercase">{label}</p>
+      <p className="tnum mt-1 text-title font-semibold text-ink">
         {usd(b.cost)}
       </p>
-      <p className="tnum mt-1 text-[12px] text-ink-500">
+      <p className="tnum mt-1 text-caption text-faint">
         {b.calls} calls · {tok(b.input)} in · {tok(b.output)} out
       </p>
     </div>
@@ -70,18 +70,18 @@ export function CostPanel({ initial }: { initial: Costs | null }) {
   }, [scope, open]);
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-white/8 bg-ink-900">
+    <section className="overflow-hidden rounded-card border border-line bg-surface">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex min-h-[52px] w-full items-center justify-between gap-3 px-4 text-left transition-colors hover:bg-white/4"
+        className="flex min-h-[52px] w-full items-center justify-between gap-3 px-4 text-left transition-colors hover:bg-wash"
       >
-        <span className="text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+        <span className="text-caption font-semibold tracking-wide text-muted uppercase">
           API cost
         </span>
         <span className="flex items-center gap-2">
-          <span className="tnum text-[15px] font-semibold text-ink-100">
+          <span className="tnum text-body font-semibold text-ink">
             {costs ? usd(costs.total.cost) : "—"}
           </span>
           <svg
@@ -90,7 +90,7 @@ export function CostPanel({ initial }: { initial: Costs | null }) {
             stroke="currentColor"
             strokeWidth="2"
             strokeLinecap="round"
-            className={`h-4 w-4 text-ink-500 transition-transform ${open ? "rotate-180" : ""}`}
+            className={`h-4 w-4 text-faint transition-transform ${open ? "rotate-180" : ""}`}
             aria-hidden="true"
           >
             <path d="m6 9 6 6 6-6" />
@@ -99,8 +99,8 @@ export function CostPanel({ initial }: { initial: Costs | null }) {
       </button>
 
       {open && (
-        <div className="border-t border-white/8 p-4">
-          <div className="mb-3 flex gap-1 rounded-xl bg-ink-950 p-1">
+        <div className="border-t border-line p-4">
+          <div className="mb-3 flex gap-1 rounded-ctl bg-app p-1">
             {(
               [
                 ["me", "Mine"],
@@ -111,10 +111,10 @@ export function CostPanel({ initial }: { initial: Costs | null }) {
                 key={v}
                 type="button"
                 onClick={() => setScope(v)}
-                className={`min-h-[34px] flex-1 rounded-lg px-3 text-[13px] transition-colors ${
+                className={`min-h-[34px] flex-1 rounded-ctl px-3 text-caption transition-colors ${
                   scope === v
-                    ? "bg-ink-700 font-medium text-ink-100"
-                    : "text-ink-500 hover:text-ink-300"
+                    ? "bg-raised font-medium text-ink"
+                    : "text-faint hover:text-ink"
                 }`}
               >
                 {label}
@@ -135,10 +135,10 @@ export function CostPanel({ initial }: { initial: Costs | null }) {
                   {costs.by_model.map((m) => (
                     <li
                       key={m.model}
-                      className="flex items-center justify-between gap-2 text-[13px]"
+                      className="flex items-center justify-between gap-2 text-caption"
                     >
-                      <span className="truncate text-ink-400">{m.model}</span>
-                      <span className="tnum shrink-0 text-ink-300">
+                      <span className="truncate text-muted">{m.model}</span>
+                      <span className="tnum shrink-0 text-ink">
                         {m.calls} · {usd(m.cost)}
                       </span>
                     </li>
@@ -148,7 +148,7 @@ export function CostPanel({ initial }: { initial: Costs | null }) {
             </>
           )}
 
-          <p className="mt-3 text-[12px] leading-relaxed text-ink-500">
+          <p className="mt-3 text-caption leading-relaxed text-faint">
             Anthropic calls only. Groq runs on its free tier and is not
             metered, so a Groq-only history shows $0.00.
           </p>

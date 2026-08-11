@@ -12,6 +12,8 @@
  */
 import { useState } from "react";
 
+import { ProgressTape } from "@/components/ProgressTape";
+
 import { AnalysisReport } from "@/components/AnalysisReport";
 import { CostPanel, type Costs } from "@/components/CostPanel";
 
@@ -138,11 +140,14 @@ export function AnalysisClient({
   }
 
   const running = busy === "running";
+
   const outOfRuns = quota !== null && quota.remaining <= 0;
 
   return (
+    <>
+      <ProgressTape active={running} />
     <div className="space-y-4">
-      <section className="rounded-2xl border border-white/8 bg-ink-900 p-4">
+      <section className="rounded-card border border-line bg-surface p-4">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -160,19 +165,19 @@ export function AnalysisClient({
               autoCorrect="off"
               spellCheck={false}
               aria-label="Ticker"
-              className="min-h-[48px] w-full rounded-xl border border-white/10 bg-ink-950 px-3.5 font-medium tracking-wide text-ink-100 uppercase outline-none transition-colors focus:border-brand-500"
+              className="min-h-[48px] w-full rounded-ctl border border-line bg-app px-3.5 font-medium tracking-wide text-ink uppercase outline-none transition-colors focus:border-signal"
             />
             <button
               type="submit"
               disabled={running || !ticker.trim() || outOfRuns}
-              className="min-h-[48px] shrink-0 rounded-xl bg-brand-500 px-5 font-medium text-white transition hover:bg-brand-600 active:scale-[0.99] disabled:opacity-40"
+              className="min-h-[48px] shrink-0 rounded-ctl bg-signal-fill px-5 font-medium text-signal-ink transition hover:bg-signal-press active:scale-[0.99] disabled:opacity-40"
             >
               {running ? "Running…" : "Analyse"}
             </button>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1 rounded-xl bg-ink-950 p-1">
+            <div className="flex flex-wrap gap-1 rounded-ctl bg-app p-1">
               {providers.map((p) => (
                 <button
                   key={p.id}
@@ -189,10 +194,10 @@ export function AnalysisClient({
                         : "Using the server's key"
                       : `No ${p.label} key — add one on the Account page`
                   }
-                  className={`min-h-[34px] rounded-lg px-3 text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                  className={`min-h-[34px] rounded-ctl px-3 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                     provider === p.id
-                      ? "bg-ink-700 font-medium text-ink-100"
-                      : "text-ink-500 hover:text-ink-300"
+                      ? "bg-raised font-medium text-ink"
+                      : "text-faint hover:text-ink"
                   }`}
                 >
                   {p.label}
@@ -212,7 +217,7 @@ export function AnalysisClient({
               value={model}
               onChange={(e) => setModel(e.target.value)}
               aria-label="Model"
-              className="min-h-[34px] rounded-lg border border-white/10 bg-ink-950 px-2 text-[13px] text-ink-300 outline-none focus:border-brand-500"
+              className="min-h-[34px] rounded-ctl border border-line bg-app px-2 text-caption text-ink outline-none focus:border-signal"
             >
               <option value="">Default model</option>
               {(active?.models ?? []).map((mm) => (
@@ -222,7 +227,7 @@ export function AnalysisClient({
               ))}
             </select>
             {quota && (
-              <span className="text-[13px] text-ink-500">
+              <span className="text-caption text-faint">
                 {quota.remaining} of {quota.limit} runs left today
               </span>
             )}
@@ -230,7 +235,7 @@ export function AnalysisClient({
         </form>
 
         {running && (
-          <p className="mt-3 rounded-xl border border-white/10 bg-ink-950 px-3 py-2.5 text-sm text-ink-300">
+          <p className="mt-3 rounded-ctl border border-line bg-app px-3 py-2.5 text-body text-ink">
             Running three agents and a synthesis for{" "}
             <strong>{ticker.trim().toUpperCase()}</strong>. This usually takes
             15–60 seconds — leave the page open.
@@ -240,7 +245,7 @@ export function AnalysisClient({
         {error && (
           <p
             role="alert"
-            className="mt-3 rounded-xl border border-red-900/60 bg-red-950/50 px-3 py-2.5 text-sm text-red-300"
+            className="mt-3 rounded-ctl border border-loss/40 bg-loss/10 px-3 py-2.5 text-body text-loss"
           >
             {error}
           </p>
@@ -272,10 +277,10 @@ export function AnalysisClient({
       {analysis && (
         <section>
           <div className="mb-2 flex items-center justify-between gap-2 px-1">
-            <h2 className="text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+            <h2 className="text-caption font-semibold tracking-wide text-muted uppercase">
               {analysis.final.ticker} report
             </h2>
-            <div className="flex gap-1 rounded-lg bg-ink-900 p-1">
+            <div className="flex gap-1 rounded-ctl bg-surface p-1">
               {(
                 [
                   ["report", "Full report"],
@@ -286,10 +291,10 @@ export function AnalysisClient({
                   key={v}
                   type="button"
                   onClick={() => setView(v)}
-                  className={`min-h-[32px] rounded-md px-3 text-[13px] transition-colors ${
+                  className={`min-h-[32px] rounded-ctl px-3 text-caption transition-colors ${
                     view === v
-                      ? "bg-ink-700 font-medium text-ink-100"
-                      : "text-ink-500 hover:text-ink-300"
+                      ? "bg-raised font-medium text-ink"
+                      : "text-faint hover:text-ink"
                   }`}
                 >
                   {label}
@@ -299,7 +304,7 @@ export function AnalysisClient({
           </div>
 
           {view === "report" ? (
-            <div className="overflow-hidden rounded-2xl border border-white/8 bg-white">
+            <div className="overflow-hidden rounded-card border border-line bg-white">
               <iframe
                 key={entryId ?? analysis.final.ticker}
                 src={
@@ -323,7 +328,7 @@ export function AnalysisClient({
 
       {analysis && history.length > 1 && (
         <section>
-          <h2 className="mb-2 px-1 text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+          <h2 className="mb-2 px-1 text-caption font-semibold tracking-wide text-muted uppercase">
             Past runs for {analysis.final.ticker}
           </h2>
           <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
@@ -335,10 +340,10 @@ export function AnalysisClient({
                   onClick={() => setEntryId(i === 0 ? null : h.id)}
                   disabled={!h.has_report}
                   title={h.has_report ? undefined : "This run has no stored report"}
-                  className={`min-h-[36px] shrink-0 rounded-full px-3 text-[13px] transition-colors disabled:opacity-40 ${
+                  className={`min-h-[36px] shrink-0 rounded-full px-3 text-caption transition-colors disabled:opacity-40 ${
                     (i === 0 && entryId === null) || entryId === h.id
-                      ? "bg-brand-500 text-white"
-                      : "bg-ink-800 text-ink-400 hover:text-ink-200"
+                      ? "bg-signal-fill text-signal-ink"
+                      : "bg-raised text-muted hover:text-ink"
                   }`}
                 >
                   {h.analysis_date.slice(0, 16)}
@@ -358,33 +363,33 @@ export function AnalysisClient({
 
       {stored.length > 0 && (
         <section>
-          <h2 className="mb-2 px-1 text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+          <h2 className="mb-2 px-1 text-caption font-semibold tracking-wide text-muted uppercase">
             Previously analysed
           </h2>
-          <ul className="divide-y divide-white/6 overflow-hidden rounded-2xl border border-white/8 bg-ink-900">
+          <ul className="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
             {stored.map((s) => (
               <li key={s.ticker}>
                 <button
                   type="button"
                   onClick={() => open(s.ticker)}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-white/4"
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-wash"
                 >
                   <span className="min-w-0">
-                    <span className="block font-semibold text-ink-100">
+                    <span className="block font-semibold text-ink">
                       {s.ticker}
                     </span>
-                    <span className="block text-[13px] text-ink-500">
+                    <span className="block text-caption text-faint">
                       {s.analysis_date}
                     </span>
                   </span>
                   <span className="flex shrink-0 items-center gap-2">
                     <span
-                      className={`tnum text-[15px] font-semibold ${scoreTone(s.composite_score)}`}
+                      className={`tnum text-body font-semibold ${scoreTone(s.composite_score)}`}
                     >
                       {s.composite_score?.toFixed(1) ?? "—"}
                     </span>
                     <span
-                      className={`rounded-full border px-2.5 py-0.5 text-[12px] font-medium ${verdictTone(s.verdict)}`}
+                      className={`rounded-full border px-2.5 py-0.5 text-caption font-medium ${verdictTone(s.verdict)}`}
                     >
                       {s.verdict}
                     </span>
@@ -396,5 +401,6 @@ export function AnalysisClient({
         </section>
       )}
     </div>
+    </>
   );
 }

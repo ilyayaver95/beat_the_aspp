@@ -54,7 +54,7 @@ export default async function LoginPage({
       {error && (
         <p
           role="alert"
-          className="mb-4 rounded-xl border border-red-900/60 bg-red-950/50 px-3 py-2.5 text-sm text-red-300"
+          className="mb-4 rounded-ctl border border-loss/40 bg-loss/10 px-3 py-2.5 text-body text-loss"
         >
           Invalid username or password.
         </p>
@@ -66,7 +66,7 @@ export default async function LoginPage({
         <div>
           <label
             htmlFor="username"
-            className="mb-1.5 block text-[13px] font-medium text-ink-400"
+            className="mb-1.5 block text-caption font-medium text-muted"
           >
             Username
           </label>
@@ -78,7 +78,7 @@ export default async function LoginPage({
             autoCapitalize="none"
             autoCorrect="off"
             required
-            className="min-h-[48px] w-full rounded-xl border border-white/10 bg-ink-950 px-3.5 text-ink-100 outline-none transition-colors focus:border-brand-500"
+            className="min-h-[48px] w-full rounded-ctl border border-line bg-app px-3.5 text-ink outline-none transition-colors focus:border-signal"
           />
         </div>
 
@@ -86,20 +86,20 @@ export default async function LoginPage({
 
         <button
           type="submit"
-          className="min-h-[48px] w-full rounded-xl bg-brand-500 font-medium text-white transition hover:bg-brand-600 active:scale-[0.99]"
+          className="min-h-[48px] w-full rounded-ctl bg-signal-fill font-medium text-signal-ink transition hover:bg-signal-press active:scale-[0.99]"
         >
           Log in
         </button>
       </form>
 
-      <div className="mt-5 space-y-2 border-t border-white/8 pt-4 text-center text-sm">
+      <div className="mt-5 space-y-2 border-t border-line pt-4 text-center text-body">
         <p>
-          <Link href="/forgot" className="text-ink-400 transition-colors hover:text-ink-200">
+          <Link href="/forgot" className="text-muted transition-colors hover:text-ink">
             Forgot your password?
           </Link>
         </p>
         <p>
-          <Link href="/register" className="text-brand-400 transition-colors hover:text-brand-500">
+          <Link href="/register" className="text-signal transition-colors hover:text-signal-press">
             Need an account? Create one
           </Link>
         </p>

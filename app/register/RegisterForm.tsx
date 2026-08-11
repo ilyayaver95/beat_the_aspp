@@ -8,9 +8,9 @@ import { PasswordField } from "@/components/PasswordField";
 import { registerUser, type RegisterState } from "./actions";
 
 const field =
-  "min-h-[48px] w-full rounded-xl border border-white/10 bg-ink-950 px-3.5 text-ink-100 outline-none transition-colors focus:border-brand-500";
+  "min-h-[48px] w-full rounded-ctl border border-line bg-app px-3.5 text-ink outline-none transition-colors focus:border-signal";
 const submit =
-  "min-h-[48px] w-full rounded-xl bg-brand-500 font-medium text-white transition hover:bg-brand-600 active:scale-[0.99] disabled:opacity-50";
+  "min-h-[48px] w-full rounded-ctl bg-signal-fill font-medium text-signal-ink transition hover:bg-signal-press active:scale-[0.99] disabled:opacity-50";
 
 export function RegisterForm() {
   const [state, action, pending] = useActionState(
@@ -23,7 +23,7 @@ export function RegisterForm() {
       <div className="space-y-4">
         <p
           role="status"
-          className="rounded-xl border border-emerald-900/60 bg-emerald-950/40 px-3 py-2.5 text-sm text-emerald-300"
+          className="rounded-ctl border border-emerald-900/60 bg-emerald-950/40 px-3 py-2.5 text-body text-emerald-300"
         >
           Account <strong>{state.username}</strong> created. Sign in to get
           started.
@@ -40,14 +40,14 @@ export function RegisterForm() {
       {state.error && (
         <p
           role="alert"
-          className="rounded-xl border border-red-900/60 bg-red-950/50 px-3 py-2.5 text-sm text-red-300"
+          className="rounded-ctl border border-loss/40 bg-loss/10 px-3 py-2.5 text-body text-loss"
         >
           {state.error}
         </p>
       )}
 
       <div>
-        <label htmlFor="username" className="mb-1.5 block text-[13px] font-medium text-ink-400">
+        <label htmlFor="username" className="mb-1.5 block text-caption font-medium text-muted">
           Username
         </label>
         <input
@@ -60,13 +60,13 @@ export function RegisterForm() {
           maxLength={32}
           className={field}
         />
-        <p className="mt-1.5 text-[12px] text-ink-500">
+        <p className="mt-1.5 text-caption text-faint">
           3–32 characters: letters, digits, dot, underscore or hyphen.
         </p>
       </div>
 
       <div>
-        <label htmlFor="email" className="mb-1.5 block text-[13px] font-medium text-ink-400">
+        <label htmlFor="email" className="mb-1.5 block text-caption font-medium text-muted">
           Email
         </label>
         <input
@@ -77,7 +77,7 @@ export function RegisterForm() {
           required
           className={field}
         />
-        <p className="mt-1.5 text-[12px] text-ink-500">
+        <p className="mt-1.5 text-caption text-faint">
           Used to reset your password. There is no other way back in.
         </p>
       </div>
@@ -99,8 +99,8 @@ export function RegisterForm() {
         {pending ? "Creating…" : "Create account"}
       </button>
 
-      <p className="text-center text-sm">
-        <Link href="/login" className="text-ink-400 transition-colors hover:text-ink-200">
+      <p className="text-center text-body">
+        <Link href="/login" className="text-muted transition-colors hover:text-ink">
           Already have an account? Sign in
         </Link>
       </p>

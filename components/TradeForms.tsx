@@ -17,15 +17,15 @@ import { addTrade, addTransfer, type ActionState } from "@/app/portfolio/actions
 const EMPTY: ActionState = {};
 
 const field =
-  "w-full rounded-xl border border-white/10 bg-ink-950 px-3 py-2.5 text-ink-100 outline-none transition-colors focus:border-brand-500";
-const label = "mb-1.5 block text-[13px] font-medium text-ink-400";
+  "w-full rounded-ctl border border-line bg-app px-3 py-2.5 text-ink outline-none transition-colors focus:border-signal";
+const label = "mb-1.5 block text-caption font-medium text-muted";
 
 function Feedback({ state }: { state: ActionState }) {
   if (state.error) {
     return (
       <p
         role="alert"
-        className="rounded-xl border border-red-900/60 bg-red-950/50 px-3 py-2 text-sm text-red-300"
+        className="rounded-ctl border border-loss/40 bg-loss/10 px-3 py-2 text-body text-loss"
       >
         {state.error}
       </p>
@@ -33,7 +33,7 @@ function Feedback({ state }: { state: ActionState }) {
   }
   if (state.ok) {
     return (
-      <p className="rounded-xl border border-emerald-900/60 bg-emerald-950/40 px-3 py-2 text-sm text-emerald-300">
+      <p className="rounded-ctl border border-emerald-900/60 bg-emerald-950/40 px-3 py-2 text-body text-emerald-300">
         {state.ok}
       </p>
     );
@@ -46,7 +46,7 @@ function SubmitButton({ pending, children }: { pending: boolean; children: strin
     <button
       type="submit"
       disabled={pending}
-      className="min-h-[46px] w-full rounded-xl bg-brand-500 px-3 font-medium text-white transition hover:bg-brand-600 active:scale-[0.99] disabled:opacity-50"
+      className="min-h-[46px] w-full rounded-ctl bg-signal-fill px-3 font-medium text-signal-ink transition hover:bg-signal-press active:scale-[0.99] disabled:opacity-50"
     >
       {pending ? "Saving…" : children}
     </button>
@@ -59,17 +59,17 @@ export function TradeForms({ today }: { today: string }) {
   const [xferState, xferAction, xferPending] = useActionState(addTransfer, EMPTY);
 
   return (
-    <section className="rounded-2xl border border-white/8 bg-ink-900 p-4">
-      <div className="mb-4 flex gap-1 rounded-xl bg-ink-950 p-1">
+    <section className="rounded-card border border-line bg-surface p-4">
+      <div className="mb-4 flex gap-1 rounded-ctl bg-app p-1">
         {(["trade", "transfer"] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
-            className={`min-h-[40px] flex-1 rounded-lg px-3 text-sm transition ${
+            className={`min-h-[40px] flex-1 rounded-ctl px-3 text-body transition ${
               tab === t
-                ? "bg-ink-700 font-medium text-ink-100"
-                : "text-ink-500 hover:text-ink-300"
+                ? "bg-raised font-medium text-ink"
+                : "text-faint hover:text-ink"
             }`}
           >
             {t === "trade" ? "Add trade" : "Add transfer"}
@@ -89,7 +89,7 @@ export function TradeForms({ today }: { today: string }) {
             <legend className={label}>Action</legend>
             <div className="flex gap-2">
               {(["BUY", "SELL"] as const).map((a, i) => (
-                <label key={a} className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md min-h-[44px] border border-white/10 bg-ink-950 px-3 text-sm text-ink-300 transition-colors has-[:checked]:border-brand-500 has-[:checked]:bg-brand-500/12 has-[:checked]:text-ink-100">
+                <label key={a} className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-ctl min-h-[44px] border border-line bg-app px-3 text-body text-ink transition-colors has-[:checked]:border-signal has-[:checked]:bg-signal-wash has-[:checked]:text-ink">
                   <input type="radio" name="action" value={a} defaultChecked={i === 0} className="accent-slate-300" />
                   {a}
                 </label>
@@ -130,7 +130,7 @@ export function TradeForms({ today }: { today: string }) {
             <legend className={label}>Direction</legend>
             <div className="flex gap-2">
               {(["IN", "OUT"] as const).map((d, i) => (
-                <label key={d} className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md min-h-[44px] border border-white/10 bg-ink-950 px-3 text-sm text-ink-300 transition-colors has-[:checked]:border-brand-500 has-[:checked]:bg-brand-500/12 has-[:checked]:text-ink-100">
+                <label key={d} className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-ctl min-h-[44px] border border-line bg-app px-3 text-body text-ink transition-colors has-[:checked]:border-signal has-[:checked]:bg-signal-wash has-[:checked]:text-ink">
                   <input type="radio" name="direction" value={d} defaultChecked={i === 0} className="accent-slate-300" />
                   {d === "IN" ? "Deposit" : "Withdraw"}
                 </label>

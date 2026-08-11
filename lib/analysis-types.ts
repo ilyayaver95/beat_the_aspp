@@ -54,16 +54,20 @@ export type Quota = { used: number; limit: number; remaining: number };
  */
 export function verdictTone(verdict: string): string {
   const v = (verdict || "").toUpperCase();
-  if (v.includes("STRONG BUY")) return "bg-emerald-500/18 text-emerald-300 border-emerald-500/30";
-  if (v.includes("BUY")) return "bg-emerald-500/12 text-emerald-400 border-emerald-500/25";
-  if (v.includes("STRONG SELL")) return "bg-red-500/18 text-red-300 border-red-500/30";
-  if (v.includes("SELL")) return "bg-red-500/12 text-red-400 border-red-500/25";
-  return "bg-white/8 text-ink-300 border-white/12";
+  // Gain/loss tokens re-map per theme, so these chips stay legible on a
+  // white surface too — the raw emerald/red palette classes did not.
+  if (v.includes("STRONG BUY")) return "bg-gain/18 text-gain border-gain/30";
+  if (v.includes("BUY")) return "bg-gain/12 text-gain border-gain/25";
+  if (v.includes("STRONG SELL")) return "bg-loss/18 text-loss border-loss/30";
+  if (v.includes("SELL")) return "bg-loss/12 text-loss border-loss/25";
+  return "bg-wash text-muted border-line-strong";
 }
 
 export function scoreTone(score: number | null | undefined): string {
-  if (score === null || score === undefined) return "text-ink-500";
+  if (score === null || score === undefined) return "text-faint";
   if (score >= 7) return "text-gain";
   if (score <= 4) return "text-loss";
-  return "text-amber-400";
+  // Mid scores ride the signal colour: "needs judgment" is exactly what
+  // amber means here.
+  return "text-signal";
 }

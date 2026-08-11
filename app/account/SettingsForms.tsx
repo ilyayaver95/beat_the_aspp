@@ -30,12 +30,12 @@ export type Settings = {
 };
 
 const field =
-  "min-h-[48px] w-full rounded-xl border border-white/10 bg-ink-950 px-3.5 text-ink-100 outline-none transition-colors focus:border-brand-500";
-const label = "mb-1.5 block text-[13px] font-medium text-ink-400";
+  "min-h-[48px] w-full rounded-ctl border border-line bg-app px-3.5 text-ink outline-none transition-colors focus:border-signal";
+const label = "mb-1.5 block text-caption font-medium text-muted";
 const btn =
-  "min-h-[44px] rounded-xl bg-brand-500 px-4 font-medium text-white transition hover:bg-brand-600 active:scale-[0.99] disabled:opacity-50";
+  "min-h-[44px] rounded-ctl bg-signal-fill px-4 font-medium text-signal-ink transition hover:bg-signal-press active:scale-[0.99] disabled:opacity-50";
 const btnGhost =
-  "min-h-[44px] rounded-xl border border-white/10 px-4 font-medium text-ink-300 transition-colors hover:bg-white/6 disabled:opacity-50";
+  "min-h-[44px] rounded-ctl border border-line px-4 font-medium text-ink transition-colors hover:bg-wash disabled:opacity-50";
 
 function Status({ msg }: { msg: { ok?: string; error?: string } | null }) {
   if (!msg) return null;
@@ -43,7 +43,7 @@ function Status({ msg }: { msg: { ok?: string; error?: string } | null }) {
     return (
       <p
         role="alert"
-        className="rounded-xl border border-red-900/60 bg-red-950/50 px-3 py-2.5 text-sm text-red-300"
+        className="rounded-ctl border border-loss/40 bg-loss/10 px-3 py-2.5 text-body text-loss"
       >
         {msg.error}
       </p>
@@ -51,7 +51,7 @@ function Status({ msg }: { msg: { ok?: string; error?: string } | null }) {
   return (
     <p
       role="status"
-      className="rounded-xl border border-emerald-900/60 bg-emerald-950/40 px-3 py-2.5 text-sm text-emerald-300"
+      className="rounded-ctl border border-emerald-900/60 bg-emerald-950/40 px-3 py-2.5 text-body text-emerald-300"
     >
       {msg.ok}
     </p>
@@ -148,11 +148,11 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
   return (
     <div className="space-y-4">
       {/* ── API keys ──────────────────────────────────────────── */}
-      <section className="rounded-2xl border border-white/8 bg-ink-900 p-5">
-        <h2 className="text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+      <section className="rounded-card border border-line bg-surface p-5">
+        <h2 className="text-caption font-semibold tracking-wide text-muted uppercase">
           Your API keys
         </h2>
-        <p className="mt-1.5 mb-4 text-[13px] leading-relaxed text-ink-500">
+        <p className="mt-1.5 mb-4 text-caption leading-relaxed text-faint">
           Analyses use your key when one is set, so runs draw on your own
           quota instead of the server&apos;s. Leave blank to use the
           server&apos;s key.
@@ -165,9 +165,9 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
               {settings?.groq_key_set ? (
                 <span className="text-gain">· set {settings.groq_key_hint}</span>
               ) : settings?.server_has_groq ? (
-                <span className="text-ink-500">· using the server&apos;s</span>
+                <span className="text-faint">· using the server&apos;s</span>
               ) : (
-                <span className="text-amber-400">· none available</span>
+                <span className="text-signal">· none available</span>
               )}
               {settings?.groq_key_set && (
                 <button
@@ -177,8 +177,8 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
                       c.includes("groq_key") ? c.filter((x) => x !== "groq_key") : [...c, "groq_key"],
                     )
                   }
-                  className={`ml-2 text-[12px] underline-offset-2 hover:underline ${
-                    cleared.includes("groq_key") ? "text-loss" : "text-ink-500"
+                  className={`ml-2 text-caption underline-offset-2 hover:underline ${
+                    cleared.includes("groq_key") ? "text-loss" : "text-faint"
                   }`}
                 >
                   {cleared.includes("groq_key") ? "will be removed" : "remove"}
@@ -200,7 +200,7 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
               data-lpignore="true"
               className={field}
             />
-            <p className="mt-1.5 text-[12px] text-ink-500">
+            <p className="mt-1.5 text-caption text-faint">
               Free at console.groq.com/keys
             </p>
           </div>
@@ -213,9 +213,9 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
                   · set {settings.gemini_key_hint}
                 </span>
               ) : settings?.server_has_gemini ? (
-                <span className="text-ink-500">· using the server&apos;s</span>
+                <span className="text-faint">· using the server&apos;s</span>
               ) : (
-                <span className="text-amber-400">· none available</span>
+                <span className="text-signal">· none available</span>
               )}
               {settings?.gemini_key_set && (
                 <button
@@ -225,8 +225,8 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
                       c.includes("gemini_key") ? c.filter((x) => x !== "gemini_key") : [...c, "gemini_key"],
                     )
                   }
-                  className={`ml-2 text-[12px] underline-offset-2 hover:underline ${
-                    cleared.includes("gemini_key") ? "text-loss" : "text-ink-500"
+                  className={`ml-2 text-caption underline-offset-2 hover:underline ${
+                    cleared.includes("gemini_key") ? "text-loss" : "text-faint"
                   }`}
                 >
                   {cleared.includes("gemini_key") ? "will be removed" : "remove"}
@@ -244,7 +244,7 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
               data-lpignore="true"
               className={field}
             />
-            <p className="mt-1.5 text-[12px] text-ink-500">
+            <p className="mt-1.5 text-caption text-faint">
               Free at aistudio.google.com/apikey
             </p>
           </div>
@@ -257,9 +257,9 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
                   · set {settings.anthropic_key_hint}
                 </span>
               ) : settings?.server_has_anthropic ? (
-                <span className="text-ink-500">· using the server&apos;s</span>
+                <span className="text-faint">· using the server&apos;s</span>
               ) : (
-                <span className="text-amber-400">· none available</span>
+                <span className="text-signal">· none available</span>
               )}
               {settings?.anthropic_key_set && (
                 <button
@@ -269,8 +269,8 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
                       c.includes("anthropic_key") ? c.filter((x) => x !== "anthropic_key") : [...c, "anthropic_key"],
                     )
                   }
-                  className={`ml-2 text-[12px] underline-offset-2 hover:underline ${
-                    cleared.includes("anthropic_key") ? "text-loss" : "text-ink-500"
+                  className={`ml-2 text-caption underline-offset-2 hover:underline ${
+                    cleared.includes("anthropic_key") ? "text-loss" : "text-faint"
                   }`}
                 >
                   {cleared.includes("anthropic_key") ? "will be removed" : "remove"}
@@ -293,14 +293,14 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
       </section>
 
       {/* ── Self-hosted model ─────────────────────────────────── */}
-      <section className="rounded-2xl border border-white/8 bg-ink-900 p-5">
-        <h2 className="text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+      <section className="rounded-card border border-line bg-surface p-5">
+        <h2 className="text-caption font-semibold tracking-wide text-muted uppercase">
           Local model{" "}
           {settings?.local_base_url && (
             <span className="text-gain normal-case">· configured</span>
           )}
         </h2>
-        <p className="mt-1.5 mb-4 text-[13px] leading-relaxed text-ink-500">
+        <p className="mt-1.5 mb-4 text-caption leading-relaxed text-faint">
           Any OpenAI-compatible server you run yourself — Bionic, LM Studio,
           llama.cpp, Ollama. Nothing leaves your machine and there is no API
           cost.
@@ -324,7 +324,7 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
               data-1p-ignore
               className={field}
             />
-            <p className="mt-1.5 text-[12px] text-ink-500">
+            <p className="mt-1.5 text-caption text-faint">
               Include /v1. Find it in the app&apos;s server or API settings.
             </p>
           </div>
@@ -345,12 +345,12 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
               data-1p-ignore
               className={field}
             />
-            <p className="mt-1.5 text-[12px] text-ink-500">
+            <p className="mt-1.5 text-caption text-faint">
               Exactly as the server reports it at /v1/models.
             </p>
           </div>
 
-          <p className="rounded-xl border border-amber-400/20 bg-amber-400/8 px-3 py-2.5 text-[12px] leading-relaxed text-amber-200/90">
+          <p className="rounded-ctl border border-amber-400/20 bg-amber-400/8 px-3 py-2.5 text-caption leading-relaxed text-amber-200/90">
             A <strong>localhost</strong> address only works when you run the
             Streamlit app on the same machine as the model. This deployed app
             runs on Vercel&apos;s servers and cannot reach your device — for
@@ -360,14 +360,14 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
       </section>
 
       {/* ── Telegram ──────────────────────────────────────────── */}
-      <section className="rounded-2xl border border-white/8 bg-ink-900 p-5">
-        <h2 className="text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+      <section className="rounded-card border border-line bg-surface p-5">
+        <h2 className="text-caption font-semibold tracking-wide text-muted uppercase">
           Telegram alerts{" "}
           {settings?.telegram_configured && (
             <span className="text-gain normal-case">· configured</span>
           )}
         </h2>
-        <p className="mt-1.5 mb-4 text-[13px] leading-relaxed text-ink-500">
+        <p className="mt-1.5 mb-4 text-caption leading-relaxed text-faint">
           Buy and sell zone alerts go to your own private chat. Create a bot
           with @BotFather, then send it a message so it can reply.
         </p>
@@ -412,7 +412,7 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
               data-lpignore="true"
               className={field}
             />
-            <p className="mt-1.5 text-[12px] text-ink-500">
+            <p className="mt-1.5 text-caption text-faint">
               A number, not a username — message @userinfobot to get yours.
             </p>
           </div>
@@ -434,7 +434,7 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
         <button type="button" onClick={save} disabled={saving} className={`${btn} w-full`}>
           {saving ? "Saving…" : "Save settings"}
         </button>
-        <p className="text-center text-[12px] leading-relaxed text-ink-500">
+        <p className="text-center text-caption leading-relaxed text-faint">
           Saved values are shown masked and never sent back to the browser.
           Leaving a box empty keeps the stored key; use “remove” to delete one.
         </p>

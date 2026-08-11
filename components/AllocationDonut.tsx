@@ -79,11 +79,11 @@ export function AllocationDonut({
   const positive = slices.filter((s) => s.value > 0);
   if (positive.length === 0) {
     return (
-      <figure className="rounded-2xl border border-white/8 bg-ink-900 p-4">
-        <figcaption className="text-[13px] font-semibold uppercase tracking-wide text-ink-400">
+      <figure className="rounded-card border border-line bg-surface p-4">
+        <figcaption className="text-caption font-semibold uppercase tracking-wide text-muted">
           {title}
         </figcaption>
-        <p className="mt-6 mb-6 text-center text-sm text-ink-500">
+        <p className="mt-6 mb-6 text-center text-body text-faint">
           Nothing to allocate yet.
         </p>
       </figure>
@@ -124,18 +124,20 @@ export function AllocationDonut({
   const active = hover === null ? null : arcs[hover];
 
   return (
-    <figure className="rounded-2xl border border-white/8 bg-ink-900 p-4">
+    <figure className="rounded-card border border-line bg-surface p-4">
       <figcaption
         id={titleId}
-        className="mb-3 text-[13px] font-semibold uppercase tracking-wide text-ink-400"
+        className="mb-3 text-caption font-semibold uppercase tracking-wide text-muted"
       >
         {title}
       </figcaption>
 
       <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+        {/* chart-well: series colours are validated against this dark
+            surface; the legend beside it themes normally. */}
         <svg
           viewBox={`0 0 ${size} ${size}`}
-          className="h-[220px] w-[220px] shrink-0"
+          className="chart-well h-[220px] w-[220px] shrink-0 p-1"
           role="img"
           aria-labelledby={titleId}
         >
@@ -161,7 +163,7 @@ export function AllocationDonut({
             x={cx}
             y={cy - 4}
             textAnchor="middle"
-            className="fill-white text-[16px] font-semibold"
+            fill="#f2f5fb" fontSize="15" fontWeight="600"
           >
             {active
               ? `${((active.value / total) * 100).toFixed(1)}%`
@@ -171,7 +173,7 @@ export function AllocationDonut({
             x={cx}
             y={cy + 14}
             textAnchor="middle"
-            className="fill-ink-500 text-[11px]"
+            fill="#96a1ba" fontSize="11"
           >
             {active ? active.label : "total"}
           </text>
@@ -184,8 +186,8 @@ export function AllocationDonut({
               key={a.label}
               onMouseEnter={() => setHover(a.index)}
               onMouseLeave={() => setHover(null)}
-              className={`flex items-center gap-2 rounded px-1.5 py-0.5 text-sm transition-colors ${
-                hover === a.index ? "bg-white/6" : ""
+              className={`flex items-center gap-2 rounded px-1.5 py-0.5 text-body transition-colors ${
+                hover === a.index ? "bg-wash" : ""
               }`}
             >
               <span
@@ -193,13 +195,13 @@ export function AllocationDonut({
                 className="h-2.5 w-2.5 shrink-0 rounded-sm"
                 style={{ backgroundColor: a.color }}
               />
-              <span className="min-w-0 flex-1 truncate text-ink-300">
+              <span className="min-w-0 flex-1 truncate text-ink">
                 {a.label}
               </span>
-              <span className="tnum text-ink-500">
+              <span className="tnum text-faint">
                 {((a.value / total) * 100).toFixed(1)}%
               </span>
-              <span className="w-24 text-right tnum text-ink-300">
+              <span className="w-24 text-right tnum text-ink">
                 {currency(a.value)}
               </span>
             </li>

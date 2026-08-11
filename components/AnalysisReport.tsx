@@ -28,16 +28,16 @@ function ScoreMeter({
   return (
     <div>
       <div className="mb-1.5 flex items-baseline justify-between gap-2">
-        <span className="text-[13px] text-ink-400">
-          {label} <span className="text-ink-600">{weight}</span>
+        <span className="text-caption text-muted">
+          {label} <span className="text-faint">{weight}</span>
         </span>
-        <span className={`tnum text-[15px] font-semibold ${scoreTone(score)}`}>
+        <span className={`tnum text-body font-semibold ${scoreTone(score)}`}>
           {score.toFixed(1)}
         </span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-white/8">
+      <div className="h-1.5 overflow-hidden rounded-full bg-wash">
         <div
-          className="h-full rounded-full bg-brand-500"
+          className="h-full rounded-full bg-signal-fill"
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -49,15 +49,15 @@ function Bullets({ title, items }: { title: string; items: string[] }) {
   if (!items?.length) return null;
   return (
     <div>
-      <h3 className="mb-2 text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+      <h3 className="mb-2 text-caption font-semibold tracking-wide text-muted uppercase">
         {title}
       </h3>
       <ul className="space-y-1.5">
         {items.map((it, i) => (
-          <li key={i} className="flex gap-2.5 text-sm leading-relaxed text-ink-300">
+          <li key={i} className="flex gap-2.5 text-body leading-relaxed text-ink">
             <span
               aria-hidden="true"
-              className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-ink-600"
+              className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-faint"
             />
             {it}
           </li>
@@ -73,31 +73,27 @@ export function AnalysisReport({ analysis }: { analysis: Analysis }) {
 
   return (
     <article className="space-y-4">
-      <section className="relative overflow-hidden rounded-3xl border border-white/8 bg-gradient-to-b from-ink-850 to-ink-900 p-5">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -right-16 h-52 w-52 rounded-full bg-brand-500/10 blur-3xl"
-        />
+      <section className="rounded-card border border-line bg-surface p-5">
         <div className="relative">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-2xl font-semibold tracking-tight text-ink-100">
+            <h2 className="text-headline font-semibold tracking-tight text-ink">
               {f.ticker}
             </h2>
-            <span className="truncate text-sm text-ink-500">
+            <span className="truncate text-body text-faint">
               {f.company_name}
             </span>
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span
-              className={`rounded-full border px-3 py-1 text-[13px] font-semibold ${verdictTone(f.verdict)}`}
+              className={`rounded-full border px-3 py-1 text-caption font-semibold ${verdictTone(f.verdict)}`}
             >
               {f.verdict}
             </span>
-            <span className="tnum rounded-full bg-white/8 px-3 py-1 text-[13px] text-ink-300">
+            <span className="tnum rounded-full bg-wash px-3 py-1 text-caption text-ink">
               {f.composite_score?.toFixed(1)} / 10
             </span>
-            <span className="tnum rounded-full bg-white/8 px-3 py-1 text-[13px] text-ink-300">
+            <span className="tnum rounded-full bg-wash px-3 py-1 text-caption text-ink">
               {f.confidence_pct?.toFixed(0)}% confidence
             </span>
           </div>
@@ -117,10 +113,10 @@ export function AnalysisReport({ analysis }: { analysis: Analysis }) {
               ],
             ].map(([k, v]) => (
               <div key={k}>
-                <dt className="text-[11px] tracking-wide text-ink-500 uppercase">
+                <dt className="text-micro tracking-wide text-faint uppercase">
                   {k}
                 </dt>
-                <dd className="mt-0.5 truncate text-[15px] font-medium text-ink-100">
+                <dd className="mt-0.5 truncate text-body font-medium text-ink">
                   {v}
                 </dd>
               </div>
@@ -129,8 +125,8 @@ export function AnalysisReport({ analysis }: { analysis: Analysis }) {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-white/8 bg-ink-900 p-5">
-        <h3 className="mb-4 text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+      <section className="rounded-card border border-line bg-surface p-5">
+        <h3 className="mb-4 text-caption font-semibold tracking-wide text-muted uppercase">
           Agent scores
         </h3>
         <div className="space-y-3.5">
@@ -141,11 +137,11 @@ export function AnalysisReport({ analysis }: { analysis: Analysis }) {
       </section>
 
       {f.analyst_thesis && (
-        <section className="rounded-2xl border border-white/8 bg-ink-900 p-5">
-          <h3 className="mb-2 text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+        <section className="rounded-card border border-line bg-surface p-5">
+          <h3 className="mb-2 text-caption font-semibold tracking-wide text-muted uppercase">
             Thesis
           </h3>
-          <p className="text-sm leading-relaxed whitespace-pre-line text-ink-200">
+          <p className="text-body leading-relaxed whitespace-pre-line text-ink">
             {f.analyst_thesis}
           </p>
         </section>
@@ -153,30 +149,30 @@ export function AnalysisReport({ analysis }: { analysis: Analysis }) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         {f.bull_case && (
-          <section className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-5">
-            <h3 className="mb-2 text-[13px] font-semibold tracking-wide text-emerald-400 uppercase">
+          <section className="rounded-card border border-emerald-500/20 bg-emerald-500/5 p-5">
+            <h3 className="mb-2 text-caption font-semibold tracking-wide text-emerald-400 uppercase">
               Bull case
             </h3>
-            <p className="text-sm leading-relaxed text-ink-300">{f.bull_case}</p>
+            <p className="text-body leading-relaxed text-ink">{f.bull_case}</p>
           </section>
         )}
         {f.bear_case && (
-          <section className="rounded-2xl border border-red-500/20 bg-red-500/5 p-5">
-            <h3 className="mb-2 text-[13px] font-semibold tracking-wide text-red-400 uppercase">
+          <section className="rounded-card border border-red-500/20 bg-red-500/5 p-5">
+            <h3 className="mb-2 text-caption font-semibold tracking-wide text-loss uppercase">
               Bear case
             </h3>
-            <p className="text-sm leading-relaxed text-ink-300">{f.bear_case}</p>
+            <p className="text-body leading-relaxed text-ink">{f.bear_case}</p>
           </section>
         )}
       </div>
 
-      <section className="grid gap-5 rounded-2xl border border-white/8 bg-ink-900 p-5 lg:grid-cols-3">
+      <section className="grid gap-5 rounded-card border border-line bg-surface p-5 lg:grid-cols-3">
         <Bullets title="Opportunities" items={f.key_opportunities} />
         <Bullets title="Risks" items={f.key_risks} />
         <Bullets title="Watch for" items={f.watch_for} />
       </section>
 
-      <p className="px-1 text-[12px] leading-relaxed text-ink-600">
+      <p className="px-1 text-caption leading-relaxed text-faint">
         Generated by an LLM from public market data. Not investment advice —
         verify anything you act on.
       </p>

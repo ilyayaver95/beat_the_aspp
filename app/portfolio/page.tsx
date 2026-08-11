@@ -113,7 +113,7 @@ export default async function PortfolioPage() {
 
         {/* The Add tab in the bottom nav jumps here. */}
         <section id="add" className="scroll-mt-24">
-          <h2 className="mb-2 px-1 text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+          <h2 className="mb-2 px-1 text-caption font-semibold tracking-wide text-muted uppercase">
             Record activity
           </h2>
           <TradeForms today={today} />

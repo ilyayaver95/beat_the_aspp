@@ -1,40 +1,138 @@
 @import "tailwindcss";
 
 /*
- * Design tokens.
+ * Design system — "Cool ledger, amber signal".
  *
- * The app is dark-only and deliberately so: it is a finance dashboard
- * read mostly on a phone, the chart palette was validated against this
- * exact surface, and an OLED screen spends less power on it.
+ * Two themes over one semantic layer. Every colour the UI uses is a
+ * role (surface, text, line, signal…), never a raw hex in a component.
+ * Dark is the default and the brand; light exists because reading a
+ * ledger in daylight is a real need, not an aesthetic.
+ *
+ * The one warm accent — signal amber — is reserved for moments of
+ * judgment: the primary action, the active tab, a verdict, work in
+ * progress. It never encodes data. Money is green/red only, and
+ * direction always ships with an arrow so it never rests on hue alone.
+ *
+ * Charts are the exception to theming: their palette was validated for
+ * colour-blind separation against #0b0f1c specifically, so they keep a
+ * dark surface in both themes (see .chart-well), the way an embedded
+ * terminal panel would.
  */
-@theme {
-  /* Surfaces, darkest to lightest */
-  --color-ink-950: #070a14;
-  --color-ink-900: #0b0f1c;
-  --color-ink-850: #101627;
-  --color-ink-800: #151d31;
-  --color-ink-700: #1e2740;
-
-  /* Text */
-  --color-ink-100: #f2f5fb;
-  --color-ink-300: #c2cadb;
-  --color-ink-400: #96a1ba;
-  --color-ink-500: #6b7793;
-
-  /* Accent — the validated categorical blue */
-  --color-brand-400: #5b9df0;
-  --color-brand-500: #3987e5;
-  --color-brand-600: #2a6fc4;
-
-  /* P&L. Not the series hues: these are ink colours for numbers. */
-  --color-gain: #34d399;
-  --color-loss: #f87171;
-
-  --font-sans: var(--font-geist-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
-}
 
 :root {
   color-scheme: dark;
+
+  /* Surfaces */
+  --bg: #070a14;
+  --surface: #0b0f1c;
+  --raised: #151d31;
+
+  /* Text, three roles */
+  --ink: #f2f5fb;
+  --muted: #96a1ba;
+  --faint: #6b7793;
+
+  /* Hairlines and hover washes */
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --wash: rgba(255, 255, 255, 0.06);
+
+  /* The signal. --signal is the text/icon accent; --signal-fill is the
+     button surface, which keeps the bright brand amber in both themes. */
+  --signal: #f2a33c;
+  --signal-fill: #f2a33c;
+  --signal-press: #d98a26;
+  --signal-ink: #201302; /* text ON an amber fill */
+  --signal-wash: rgba(242, 163, 60, 0.12);
+
+  /* Money */
+  --gain: #34d399;
+  --loss: #f87171;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --raised: #e9edf3;
+
+  --ink: #141821;
+  --muted: #5b6472;
+  --faint: #8a93a3;
+
+  --line: rgba(15, 23, 42, 0.12);
+  --line-strong: rgba(15, 23, 42, 0.24);
+  --wash: rgba(15, 23, 42, 0.05);
+
+  /* Bright amber fails contrast as TEXT on white, so the accent
+     darkens — but the fill keeps the brand hue with dark text on top. */
+  --signal: #b45309;
+  --signal-fill: #f2a33c;
+  --signal-press: #d98a26;
+  --signal-ink: #201302;
+  --signal-wash: rgba(180, 83, 9, 0.1);
+
+  --gain: #0b8a5c;
+  --loss: #d33131;
+}
+
+/*
+ * `inline` because the values are var() references: utilities must emit
+ * the variable itself so a theme flip repaints without a rebuild.
+ */
+@theme inline {
+  --color-app: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-wash: var(--wash);
+
+  --color-signal: var(--signal);
+  --color-signal-fill: var(--signal-fill);
+  --color-signal-press: var(--signal-press);
+  --color-signal-ink: var(--signal-ink);
+  --color-signal-wash: var(--signal-wash);
+
+  --color-gain: var(--gain);
+  --color-loss: var(--loss);
+
+  --font-sans: var(--font-geist-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+@theme {
+  /*
+   * The type scale. Seven steps replace the thirteen ad-hoc pixel sizes
+   * the components had grown; nothing outside this scale.
+   */
+  --text-micro: 11px;
+  --text-micro--line-height: 16px;
+  --text-caption: 13px;
+  --text-caption--line-height: 18px;
+  --text-body: 15px;
+  --text-body--line-height: 22px;
+  --text-heading: 17px;
+  --text-heading--line-height: 24px;
+  --text-title: 20px;
+  --text-title--line-height: 26px;
+  --text-headline: 26px;
+  --text-headline--line-height: 30px;
+  --text-display: 34px;
+  --text-display--line-height: 38px;
+
+  /* Radii: controls, cards, pills. Nothing else. */
+  --radius-ctl: 12px;
+  --radius-card: 16px;
+}
+
+:root {
   /* Fallbacks so env() is always a valid length, even in a desktop browser. */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -43,14 +141,14 @@
 }
 
 html {
-  background: var(--color-ink-950);
+  background: var(--bg);
   /* Stops iOS inflating text in landscape. */
   -webkit-text-size-adjust: 100%;
 }
 
 body {
-  background: var(--color-ink-950);
-  color: var(--color-ink-100);
+  background: var(--bg);
+  color: var(--ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   /* Kills the rubber-band overscroll that reveals white behind the page
@@ -74,6 +172,17 @@ textarea {
   -webkit-tap-highlight-color: transparent;
 }
 
+/*
+ * Keyboard focus. One rule, everywhere, in the signal colour — the
+ * audit found not a single focus-visible style in the app. :focus-visible
+ * (not :focus) so mouse clicks stay quiet.
+ */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 /* Utilities for the notch and the home indicator. */
 @utility pt-safe {
   padding-top: calc(var(--safe-top) + var(--tw-pt-safe-extra, 0px));
@@ -86,10 +195,36 @@ textarea {
   padding-right: var(--safe-right);
 }
 
-/* Numbers that must line up in columns. */
+/*
+ * Financial figures. Geist Mono + tabular numerals: columns lock, and
+ * the numbers become the app's face — a ledger's identity is its type,
+ * not its decoration.
+ */
 @utility tnum {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
+  letter-spacing: -0.01em;
+}
+
+/*
+ * Charts sit on the surface their palette was validated against, in
+ * BOTH themes — a light chart would need the whole colour-blindness
+ * validation redone.
+ */
+@utility chart-well {
+  background: #0b0f1c;
+  border-radius: var(--radius-card);
+}
+
+/* The amber tape: the app's pulse while it works. */
+@keyframes tape-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -39,39 +39,39 @@ export default async function AccountPage() {
   return (
     <AppShell title="Account" subtitle={me.username} backHref="/">
       <div className="mx-auto max-w-lg space-y-4">
-        <section className="overflow-hidden rounded-2xl border border-white/8 bg-ink-900">
-          <dl className="divide-y divide-white/6 text-sm">
+        <section className="overflow-hidden rounded-card border border-line bg-surface">
+          <dl className="divide-y divide-line text-body">
             <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-              <dt className="text-ink-500">Username</dt>
-              <dd className="truncate font-medium text-ink-100">{me.username}</dd>
+              <dt className="text-faint">Username</dt>
+              <dd className="truncate font-medium text-ink">{me.username}</dd>
             </div>
             <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-              <dt className="shrink-0 text-ink-500">Email</dt>
-              <dd className="truncate font-medium text-ink-100">
+              <dt className="shrink-0 text-faint">Email</dt>
+              <dd className="truncate font-medium text-ink">
                 {me.email || (
-                  <span className="text-amber-400">
+                  <span className="text-signal">
                     none — reset unavailable
                   </span>
                 )}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-              <dt className="text-ink-500">Sign-in</dt>
-              <dd className="font-medium text-ink-100">
+              <dt className="text-faint">Sign-in</dt>
+              <dd className="font-medium text-ink">
                 {me.is_google ? "Google" : "Password"}
               </dd>
             </div>
           </dl>
         </section>
 
-        <section className="rounded-2xl border border-white/8 bg-ink-900 p-4">
-          <h2 className="mb-4 text-[13px] font-semibold uppercase tracking-wide text-ink-400">
+        <section className="rounded-card border border-line bg-surface p-4">
+          <h2 className="mb-4 text-caption font-semibold uppercase tracking-wide text-muted">
             Change password
           </h2>
           {me.has_password ? (
             <ChangePasswordForm />
           ) : (
-            <p className="text-sm text-ink-500">
+            <p className="text-body text-faint">
               This account signs in with Google, so there is no password to
               change.
             </p>
@@ -81,7 +81,7 @@ export default async function AccountPage() {
         <SettingsForms initial={settings} />
 
         <form action={doSignOut}>
-          <button className="min-h-[48px] w-full rounded-2xl border border-white/8 bg-ink-900 font-medium text-loss transition-colors hover:bg-white/4">
+          <button className="min-h-[48px] w-full rounded-card border border-line bg-surface font-medium text-loss transition-colors hover:bg-wash">
             Log out
           </button>
         </form>

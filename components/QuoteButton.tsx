@@ -34,7 +34,7 @@ export function QuoteButton({
         }}
         aria-label={`Live quote for ${ticker}`}
         title={`Live quote for ${ticker}`}
-        className={`rounded-lg p-1.5 text-ink-500 transition-colors hover:bg-white/8 hover:text-brand-400 ${className}`}
+        className={`rounded-ctl p-1.5 text-faint transition-colors hover:bg-wash hover:text-signal ${className}`}
       >
         <svg
           viewBox="0 0 24 24"

@@ -13,6 +13,8 @@
  */
 import { useState, useTransition } from "react";
 
+import { ProgressTape } from "@/components/ProgressTape";
+
 import { QuoteButton } from "@/components/QuoteButton";
 import { currency } from "@/lib/format";
 import { scoreTone, verdictTone } from "@/lib/analysis-types";
@@ -115,14 +117,16 @@ export function FavoritesGrid({
   }
 
   return (
+    <>
+      <ProgressTape active={scanning !== null} />
     <section>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
-        <h2 className="text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
-          Watchlist <span className="text-ink-600">{rows.length}</span>
+        <h2 className="text-caption font-semibold tracking-wide text-muted uppercase">
+          Watchlist <span className="text-faint">{rows.length}</span>
         </h2>
         <div className="flex items-center gap-2">
           {scanning && (
-            <span className="text-[13px] text-ink-400">
+            <span className="text-caption text-muted">
               Scanning {scanning.at} of {scanning.of}…
             </span>
           )}
@@ -130,7 +134,7 @@ export function FavoritesGrid({
             <button
               type="button"
               onClick={() => setStop(true)}
-              className="min-h-[34px] rounded-lg border border-white/10 px-3 text-[13px] text-ink-300 hover:bg-white/6"
+              className="min-h-[34px] rounded-ctl border border-line px-3 text-caption text-ink hover:bg-wash"
             >
               Stop
             </button>
@@ -139,7 +143,7 @@ export function FavoritesGrid({
               type="button"
               onClick={scanAll}
               disabled={rows.length === 0 || pending}
-              className="min-h-[34px] rounded-lg bg-ink-800 px-3 text-[13px] font-medium text-ink-200 transition-colors hover:bg-ink-700 disabled:opacity-50"
+              className="min-h-[34px] rounded-ctl bg-raised px-3 text-caption font-medium text-ink transition-colors hover:bg-raised disabled:opacity-50"
             >
               Scan all
             </button>
@@ -157,12 +161,12 @@ export function FavoritesGrid({
           autoCorrect="off"
           spellCheck={false}
           aria-label="Add a ticker to your watchlist"
-          className="min-h-[44px] flex-1 rounded-xl border border-white/10 bg-ink-950 px-3.5 tracking-wide text-ink-100 uppercase outline-none transition-colors focus:border-brand-500"
+          className="min-h-[44px] flex-1 rounded-ctl border border-line bg-app px-3.5 tracking-wide text-ink uppercase outline-none transition-colors focus:border-signal"
         />
         <button
           type="submit"
           disabled={pending || !adding.trim()}
-          className="min-h-[44px] shrink-0 rounded-xl border border-white/10 px-4 font-medium text-ink-200 transition-colors hover:bg-white/6 disabled:opacity-50"
+          className="min-h-[44px] shrink-0 rounded-ctl border border-line px-4 font-medium text-ink transition-colors hover:bg-wash disabled:opacity-50"
         >
           Add
         </button>
@@ -171,14 +175,14 @@ export function FavoritesGrid({
       {error && (
         <p
           role="alert"
-          className="mb-3 rounded-xl border border-red-900/60 bg-red-950/50 px-3 py-2.5 text-sm text-red-300"
+          className="mb-3 rounded-ctl border border-loss/40 bg-loss/10 px-3 py-2.5 text-body text-loss"
         >
           {error}
         </p>
       )}
 
       {rows.length === 0 ? (
-        <p className="rounded-2xl border border-white/8 bg-ink-900 px-4 py-6 text-center text-sm text-ink-500">
+        <p className="rounded-card border border-line bg-surface px-4 py-6 text-center text-body text-faint">
           No tickers yet. Add one above.
         </p>
       ) : (
@@ -186,7 +190,7 @@ export function FavoritesGrid({
           {rows.map((r) => (
             <li
               key={r.ticker}
-              className="group relative rounded-2xl border border-white/8 bg-ink-900 p-3 transition-colors hover:border-white/16"
+              className="group relative rounded-card border border-line bg-surface p-3 transition-colors hover:border-line-strong"
             >
               <button
                 type="button"
@@ -194,12 +198,12 @@ export function FavoritesGrid({
                 className="w-full text-left"
               >
                 <div className="flex items-baseline justify-between gap-1">
-                  <span className="text-[15px] font-semibold tracking-tight text-ink-100">
+                  <span className="text-body font-semibold tracking-tight text-ink">
                     {r.ticker}
                   </span>
                   {r.composite_score !== null && (
                     <span
-                      className={`tnum text-[13px] font-semibold ${scoreTone(r.composite_score)}`}
+                      className={`tnum text-caption font-semibold ${scoreTone(r.composite_score)}`}
                     >
                       {r.composite_score.toFixed(1)}
                     </span>
@@ -209,35 +213,35 @@ export function FavoritesGrid({
                 {/* The symbol alone is hard to read across 23 cards —
                     BE, HIT and ONDS mean little at a glance. */}
                 <p
-                  className="mt-0.5 truncate text-[11px] text-ink-500"
+                  className="mt-0.5 truncate text-micro text-faint"
                   title={r.company_name ?? undefined}
                 >
                   {r.company_name ?? "\u00a0"}
                 </p>
 
-                <p className="tnum mt-1.5 text-[13px] text-ink-300">
+                <p className="tnum mt-1.5 text-caption text-ink">
                   {r.current_price > 0 ? (
                     currency(r.current_price)
                   ) : (
-                    <span className="text-amber-400">no price</span>
+                    <span className="text-signal">no price</span>
                   )}
                 </p>
 
                 {r.verdict ? (
                   <span
-                    className={`mt-2 inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium ${verdictTone(r.verdict)}`}
+                    className={`mt-2 inline-block rounded-full border px-2 py-0.5 text-micro font-medium ${verdictTone(r.verdict)}`}
                   >
                     {r.verdict}
                   </span>
                 ) : (
-                  <span className="mt-2 inline-block text-[11px] text-ink-600">
+                  <span className="mt-2 inline-block text-micro text-faint">
                     not analysed
                   </span>
                 )}
 
                 {r.change_since_pct !== null && (
                   <p
-                    className={`tnum mt-1.5 text-[11px] ${
+                    className={`tnum mt-1.5 text-micro ${
                       r.change_since_pct >= 0 ? "text-gain" : "text-loss"
                     }`}
                   >
@@ -260,7 +264,7 @@ export function FavoritesGrid({
                 type="button"
                 onClick={() => remove(r.ticker)}
                 aria-label={`Remove ${r.ticker} from your watchlist`}
-                className="absolute right-1.5 bottom-1.5 rounded-full p-1.5 text-ink-600 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-white/8 hover:text-loss focus:opacity-100"
+                className="absolute right-1.5 bottom-1.5 rounded-full p-1.5 text-faint opacity-0 transition-opacity group-hover:opacity-100 hover:bg-wash hover:text-loss focus:opacity-100"
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -279,5 +283,6 @@ export function FavoritesGrid({
         </ul>
       )}
     </section>
+    </>
   );
 }

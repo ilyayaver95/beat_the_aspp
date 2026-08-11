@@ -59,7 +59,7 @@ export function TradePictureSection({ tickers }: { tickers: string[] }) {
 
   return (
     <section>
-      <h2 className="mb-2 px-1 text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+      <h2 className="mb-2 px-1 text-caption font-semibold tracking-wide text-muted uppercase">
         Trade picture
       </h2>
 
@@ -74,10 +74,10 @@ export function TradePictureSection({ tickers }: { tickers: string[] }) {
                 setError(null);
               }}
               aria-pressed={t === active}
-              className={`min-h-[36px] shrink-0 rounded-full px-3.5 text-[13px] font-medium transition-colors ${
+              className={`min-h-[36px] shrink-0 rounded-full px-3.5 text-caption font-medium transition-colors ${
                 t === active
-                  ? "bg-brand-500 text-white"
-                  : "bg-ink-800 text-ink-400 hover:text-ink-200"
+                  ? "bg-signal-fill text-signal-ink"
+                  : "bg-raised text-muted hover:text-ink"
               }`}
             >
               {t}
@@ -89,14 +89,14 @@ export function TradePictureSection({ tickers }: { tickers: string[] }) {
       {error && (
         <p
           role="alert"
-          className="rounded-2xl border border-red-900/60 bg-red-950/50 px-4 py-3 text-sm text-red-300"
+          className="rounded-card border border-loss/40 bg-loss/10 px-4 py-3 text-body text-loss"
         >
           {error}
         </p>
       )}
 
       {!error && loading && !picture && (
-        <div className="h-[300px] animate-pulse rounded-2xl border border-white/8 bg-ink-900" />
+        <div className="h-[300px] animate-pulse rounded-card border border-line bg-surface" />
       )}
 
       {!error && picture && (

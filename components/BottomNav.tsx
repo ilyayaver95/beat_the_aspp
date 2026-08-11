@@ -51,7 +51,7 @@ export function BottomNav() {
   return (
     <nav
       aria-label="Primary"
-      className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-white/8 bg-ink-950/85 backdrop-blur-xl lg:hidden"
+      className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-line bg-app/85 backdrop-blur-xl lg:hidden"
     >
       <ul className="mx-auto flex max-w-md items-stretch justify-around">
         {TABS.map((tab) => {
@@ -61,8 +61,8 @@ export function BottomNav() {
               <Link
                 href={tab.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex min-h-[52px] flex-col items-center justify-center gap-1 pt-2 pb-1 text-[11px] font-medium transition-colors ${
-                  active ? "text-brand-400" : "text-ink-500 active:text-ink-300"
+                className={`flex min-h-[52px] flex-col items-center justify-center gap-1 pt-2 pb-1 text-micro font-medium transition-colors ${
+                  active ? "text-signal" : "text-faint active:text-ink"
                 }`}
               >
                 <svg

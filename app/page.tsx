@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import { auth, signOut } from "@/auth";
 import { BottomNav } from "@/components/BottomNav";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { currency, percent } from "@/lib/format";
 import { PyApiError, pyFetch } from "@/lib/pyapi";
 import type { Snapshot } from "@/lib/types";
@@ -41,38 +42,40 @@ export default async function HomePage() {
   const gain = snapshot?.summary.total_gain ?? 0;
 
   return (
-    <div className="min-h-dvh bg-ink-950">
+    <div className="min-h-dvh bg-app">
       <header className="pt-safe px-safe">
-        <div className="mx-auto flex max-w-3xl items-center justify-between px-5 pt-6 pb-2">
+        <div className="mx-auto flex max-w-4xl items-center justify-between px-5 pt-6 pb-2">
           <div>
-            <p className="text-[13px] text-ink-500">Signed in as</p>
-            <p className="text-[17px] font-semibold text-ink-100">
+            <p className="text-caption text-faint">Signed in as</p>
+            <p className="text-heading font-semibold text-ink">
               {session.user.name}
             </p>
           </div>
-          <form action={doSignOut}>
-            <button className="rounded-lg px-3 py-2 text-sm text-ink-400 transition-colors hover:bg-white/6 hover:text-ink-100">
-              Log out
-            </button>
-          </form>
+          <div className="flex items-center gap-1">
+            <ThemeToggle />
+            <form action={doSignOut}>
+              <button className="rounded-ctl px-3 py-2 text-body text-muted transition-colors hover:bg-wash hover:text-ink">
+                Log out
+              </button>
+            </form>
+          </div>
         </div>
       </header>
 
-      <main className="px-safe mx-auto max-w-3xl px-5 pt-4 pb-28 lg:pb-10">
-        <h1 className="mb-5 text-[28px] leading-tight font-semibold tracking-tight text-ink-100">
+      <main className="px-safe mx-auto max-w-4xl px-5 pt-4 pb-28 lg:pb-10">
+        <h1 className="mb-5 flex items-baseline gap-2 text-headline leading-tight font-semibold tracking-tight text-ink">
           Beat the ASPP
+          <span aria-hidden="true" className="tnum text-caption text-signal">
+            ▮
+          </span>
         </h1>
 
         <div className="grid gap-3 sm:grid-cols-2">
           {/* Portfolio — live, with the headline number inline. */}
           <Link
             href="/portfolio"
-            className="group relative overflow-hidden rounded-3xl border border-white/8 bg-gradient-to-b from-ink-850 to-ink-900 p-5 transition-colors hover:border-white/16"
+            className="group rounded-card border border-line bg-surface p-5 transition-colors hover:border-line-strong"
           >
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -top-20 -right-12 h-44 w-44 rounded-full bg-brand-500/12 blur-3xl"
-            />
             <div className="relative">
               <div className="mb-3 flex items-center gap-2">
                 <svg
@@ -82,36 +85,36 @@ export default async function HomePage() {
                   strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  className="h-5 w-5 text-brand-400"
+                  className="h-5 w-5 text-signal"
                   aria-hidden="true"
                 >
                   <path d="M3 17.5 9 11l4 4 8-8.5M21 6.5h-4.5M21 6.5V11" />
                 </svg>
-                <span className="text-[15px] font-semibold text-ink-100">
+                <span className="text-body font-semibold text-ink">
                   Portfolio
                 </span>
               </div>
 
               {snapshot ? (
                 <>
-                  <p className="text-[30px] leading-none font-semibold tracking-tight text-ink-100">
+                  <p className="tnum text-display leading-none font-semibold tracking-tight text-ink">
                     {currency(snapshot.summary.total_value)}
                   </p>
                   <p
-                    className={`mt-2 text-[14px] ${gain >= 0 ? "text-gain" : "text-loss"}`}
+                    className={`mt-2 text-body ${gain >= 0 ? "text-gain" : "text-loss"}`}
                   >
                     {gain >= 0 ? "▲" : "▼"} {currency(gain)}{" "}
                     <span className="opacity-80">
                       {percent(snapshot.summary.total_return_pct)}
                     </span>
                   </p>
-                  <p className="mt-3 text-[13px] text-ink-500">
+                  <p className="mt-3 text-caption text-faint">
                     {snapshot.summary.open_positions} open positions · holdings,
                     trades and history
                   </p>
                 </>
               ) : (
-                <p className="text-[14px] text-ink-400">
+                <p className="text-body text-muted">
                   Holdings, trades, allocation and history.
                 </p>
               )}
@@ -121,7 +124,7 @@ export default async function HomePage() {
           {/* Analysis — three agents plus synthesis, per ticker. */}
           <Link
             href="/analysis"
-            className="group rounded-3xl border border-white/8 bg-ink-900 p-5 transition-colors hover:border-white/16"
+            className="group rounded-card border border-line bg-surface p-5 transition-colors hover:border-line-strong"
           >
             <div className="mb-3 flex items-center gap-2">
               <svg
@@ -131,21 +134,21 @@ export default async function HomePage() {
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                className="h-5 w-5 text-brand-400"
+                className="h-5 w-5 text-signal"
                 aria-hidden="true"
               >
                 <circle cx="11" cy="11" r="7" />
                 <path d="m20 20-3.6-3.6" />
               </svg>
-              <span className="text-[15px] font-semibold text-ink-100">
+              <span className="text-body font-semibold text-ink">
                 Analysis
               </span>
             </div>
-            <p className="text-[14px] text-ink-400">
+            <p className="text-body text-muted">
               Three-agent research on any ticker: technical, fundamental and
               sentiment, synthesised into a verdict.
             </p>
-            <p className="mt-3 text-[13px] text-ink-500">
+            <p className="mt-3 text-caption text-faint">
               Type a ticker and run it →
             </p>
           </Link>
@@ -153,10 +156,10 @@ export default async function HomePage() {
 
         <Link
           href="/account"
-          className="mt-3 flex items-center justify-between rounded-2xl border border-white/8 bg-ink-900 px-5 py-4 transition-colors hover:border-white/16"
+          className="mt-3 flex items-center justify-between rounded-card border border-line bg-surface px-5 py-4 transition-colors hover:border-line-strong"
         >
-          <span className="text-[15px] font-medium text-ink-100">Account</span>
-          <span className="text-[13px] text-ink-500">
+          <span className="text-body font-medium text-ink">Account</span>
+          <span className="text-caption text-faint">
             Change password, sign out →
           </span>
         </Link>

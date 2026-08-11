@@ -31,7 +31,7 @@ function DeleteButton({
   const [error, setError] = useState<string | null>(null);
 
   if (error) {
-    return <span className="text-[12px] text-loss">{error}</span>;
+    return <span className="text-caption text-loss">{error}</span>;
   }
 
   // Two taps, no modal. A dialog for deleting one row is heavy, but a
@@ -43,7 +43,7 @@ function DeleteButton({
         type="button"
         onClick={() => setArmed(true)}
         aria-label={`Delete ${label}`}
-        className="rounded-lg px-2 py-1 text-[12px] text-ink-500 transition-colors hover:bg-white/6 hover:text-loss"
+        className="rounded-ctl px-2 py-1 text-caption text-faint transition-colors hover:bg-wash hover:text-loss"
       >
         Delete
       </button>
@@ -61,14 +61,14 @@ function DeleteButton({
             if (res?.error) setError(res.error);
           })
         }
-        className="rounded-lg bg-loss/15 px-2 py-1 text-[12px] font-medium text-loss disabled:opacity-50"
+        className="rounded-ctl bg-loss/15 px-2 py-1 text-caption font-medium text-loss disabled:opacity-50"
       >
         {pending ? "…" : "Confirm"}
       </button>
       <button
         type="button"
         onClick={() => setArmed(false)}
-        className="rounded-lg px-2 py-1 text-[12px] text-ink-500 hover:text-ink-300"
+        className="rounded-ctl px-2 py-1 text-caption text-faint hover:text-ink"
       >
         Cancel
       </button>
@@ -88,25 +88,25 @@ export function HistoryTables({
 
   return (
     <section>
-      <h2 className="mb-2 px-1 text-[13px] font-semibold tracking-wide text-ink-400 uppercase">
+      <h2 className="mb-2 px-1 text-caption font-semibold tracking-wide text-muted uppercase">
         History
       </h2>
 
-      <div className="overflow-hidden rounded-2xl border border-white/8 bg-ink-900">
-        <div className="flex gap-1 border-b border-white/8 p-1">
+      <div className="overflow-hidden rounded-card border border-line bg-surface">
+        <div className="flex gap-1 border-b border-line p-1">
           {(["trades", "transfers"] as const).map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => setTab(t)}
-              className={`min-h-[38px] flex-1 rounded-lg px-3 text-sm transition-colors ${
+              className={`min-h-[38px] flex-1 rounded-ctl px-3 text-body transition-colors ${
                 tab === t
-                  ? "bg-ink-700 font-medium text-ink-100"
-                  : "text-ink-500 hover:text-ink-300"
+                  ? "bg-raised font-medium text-ink"
+                  : "text-faint hover:text-ink"
               }`}
             >
               {t === "trades" ? "Trades" : "Transfers"}
-              <span className="ml-1.5 text-[12px] opacity-70">
+              <span className="ml-1.5 text-caption opacity-70">
                 {t === "trades" ? trades.length : transfers.length}
               </span>
             </button>
@@ -114,11 +114,11 @@ export function HistoryTables({
         </div>
 
         {rows === 0 ? (
-          <p className="px-4 py-8 text-center text-sm text-ink-500">
+          <p className="px-4 py-8 text-center text-body text-faint">
             No {tab} recorded yet.
           </p>
         ) : tab === "trades" ? (
-          <ul className="divide-y divide-white/6">
+          <ul className="divide-y divide-line">
             {trades.map((t) => (
               <li
                 key={t.id}
@@ -127,7 +127,7 @@ export function HistoryTables({
                 <div className="min-w-0">
                   <p className="flex items-center gap-2">
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                      className={`rounded px-1.5 py-0.5 text-micro font-semibold ${
                         t.action === "BUY"
                           ? "bg-gain/15 text-gain"
                           : "bg-loss/15 text-loss"
@@ -135,20 +135,20 @@ export function HistoryTables({
                     >
                       {t.action}
                     </span>
-                    <span className="font-semibold text-ink-100">{t.ticker}</span>
+                    <span className="font-semibold text-ink">{t.ticker}</span>
                   </p>
-                  <p className="tnum mt-0.5 text-[13px] text-ink-500">
+                  <p className="tnum mt-0.5 text-caption text-faint">
                     {quantity(t.quantity)} @ {currency(t.price_per_share)} ·{" "}
                     {t.trade_date}
                   </p>
                   {t.notes && (
-                    <p className="mt-0.5 truncate text-[12px] text-ink-600 italic">
+                    <p className="mt-0.5 truncate text-caption text-faint italic">
                       {t.notes}
                     </p>
                   )}
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">
-                  <span className="tnum font-medium text-ink-100">
+                  <span className="tnum font-medium text-ink">
                     {currency(t.quantity * t.price_per_share)}
                   </span>
                   <DeleteButton
@@ -160,7 +160,7 @@ export function HistoryTables({
             ))}
           </ul>
         ) : (
-          <ul className="divide-y divide-white/6">
+          <ul className="divide-y divide-line">
             {transfers.map((x) => (
               <li
                 key={x.id}
@@ -169,7 +169,7 @@ export function HistoryTables({
                 <div className="min-w-0">
                   <p className="flex items-center gap-2">
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                      className={`rounded px-1.5 py-0.5 text-micro font-semibold ${
                         x.direction === "IN"
                           ? "bg-gain/15 text-gain"
                           : "bg-loss/15 text-loss"
@@ -178,17 +178,17 @@ export function HistoryTables({
                       {x.direction === "IN" ? "DEPOSIT" : "WITHDRAW"}
                     </span>
                   </p>
-                  <p className="tnum mt-0.5 text-[13px] text-ink-500">
+                  <p className="tnum mt-0.5 text-caption text-faint">
                     {x.transfer_date}
                   </p>
                   {x.notes && (
-                    <p className="mt-0.5 truncate text-[12px] text-ink-600 italic">
+                    <p className="mt-0.5 truncate text-caption text-faint italic">
                       {x.notes}
                     </p>
                   )}
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">
-                  <span className="tnum font-medium text-ink-100">
+                  <span className="tnum font-medium text-ink">
                     {currency(x.amount)}
                   </span>
                   <DeleteButton
