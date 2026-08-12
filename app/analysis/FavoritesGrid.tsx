@@ -51,10 +51,22 @@ export function FavoritesGrid({
   const [scanning, setScanning] = useState<{ at: number; of: number } | null>(
     null,
   );
-  // A ref, not state: the running scan loop is one async closure, and a
-  // state value captured at its start never updates — which is exactly
-  // why the Stop button did nothing. A ref is read fresh each iteration.
-  const stopRef = useRef(false);
+  // The scan's control state. The REF is the source of truth — the loop
+  // is one async closure, and React state captured inside it goes stale
+  // (the original Stop bug). The state mirror exists only so the buttons
+  // re-render. An in-flight ticker cannot be aborted server-side (its
+  // cost is already committed), so Pause and Stop take effect at the
+  // next ticker boundary — the label says so while they wait.
+  type ScanMode = "running" | "pausing" | "paused" | "stopping";
+  const modeRef = useRef<ScanMode>("running");
+  const [mode, setMode] = useState<ScanMode>("running");
+  const setScanMode = (m: ScanMode) => {
+    modeRef.current = m;
+    setMode(m);
+  };
+  // Read through a call so TypeScript can't narrow the value across
+  // awaits — the buttons mutate it from outside this closure.
+  const scanMode = () => modeRef.current;
 
   async function refresh() {
     const res = await fetch("/api/favorites");
@@ -101,11 +113,20 @@ export function FavoritesGrid({
    * uses whatever you picked rather than a hardcoded one.
    */
   async function scanAll() {
-    stopRef.current = false;
+    setScanMode("running");
     setError(null);
     const list = rows.map((r) => r.ticker);
     for (let i = 0; i < list.length; i++) {
-      if (stopRef.current) break;
+      if (scanMode() === "stopping") break;
+      if (scanMode() === "pausing") {
+        setScanMode("paused");
+        // Sit at the boundary until Continue or Stop. Progress keeps
+        // showing where the scan is parked.
+        while (scanMode() === "paused") {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        if (scanMode() === "stopping") break;
+      }
       setScanning({ at: i + 1, of: list.length });
       const err = await onScan(list[i]);
       if (err) {
@@ -117,6 +138,7 @@ export function FavoritesGrid({
       await refresh();
     }
     setScanning(null);
+    setScanMode("running");
   }
 
   return (
@@ -129,18 +151,45 @@ export function FavoritesGrid({
         </h2>
         <div className="flex items-center gap-2">
           {scanning && (
-            <span className="text-caption text-muted">
-              Scanning {scanning.at} of {scanning.of}…
+            <span className="text-caption text-muted" role="status">
+              {mode === "paused"
+                ? `Paused at ${scanning.at} of ${scanning.of}`
+                : mode === "pausing"
+                  ? `Finishing ${scanning.at} of ${scanning.of}, then pausing…`
+                  : mode === "stopping"
+                    ? `Finishing ${scanning.at} of ${scanning.of}, then stopping…`
+                    : `Scanning ${scanning.at} of ${scanning.of}…`}
             </span>
           )}
           {scanning ? (
-            <button
-              type="button"
-              onClick={() => { stopRef.current = true; }}
-              className="min-h-[34px] rounded-ctl border border-line px-3 text-caption text-ink hover:bg-wash"
-            >
-              Stop
-            </button>
+            <>
+              {mode === "running" && (
+                <button
+                  type="button"
+                  onClick={() => setScanMode("pausing")}
+                  className="min-h-[34px] rounded-ctl border border-line px-3 text-caption text-ink hover:bg-wash"
+                >
+                  Pause
+                </button>
+              )}
+              {mode === "paused" && (
+                <button
+                  type="button"
+                  onClick={() => setScanMode("running")}
+                  className="min-h-[34px] rounded-ctl bg-signal-fill px-3 text-caption font-medium text-signal-ink hover:bg-signal-press"
+                >
+                  Continue
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setScanMode("stopping")}
+                disabled={mode === "stopping"}
+                className="min-h-[34px] rounded-ctl border border-line px-3 text-caption text-ink hover:bg-wash disabled:opacity-50"
+              >
+                Stop
+              </button>
+            </>
           ) : (
             <button
               type="button"
