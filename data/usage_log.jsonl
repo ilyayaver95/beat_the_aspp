@@ -241,3 +241,22 @@
 {"ts": "2026-06-18T14:37:22.474094+00:00", "sid": "57a0438d", "tkr": "PATH", "op": "fundamental_agent", "mdl": "claude-sonnet-4-6", "in": 740, "out": 418, "cw": 0, "cr": 2043, "$": 0.009103}
 {"ts": "2026-06-18T14:37:29.471570+00:00", "sid": "57a0438d", "tkr": "PATH", "op": "sentiment_agent", "mdl": "claude-sonnet-4-6", "in": 1620, "out": 528, "cw": 0, "cr": 1325, "$": 0.013177}
 {"ts": "2026-06-18T14:37:30.718391+00:00", "sid": "57a0438d", "tkr": "ONDS", "op": "synthesis", "mdl": "claude-opus-4-6", "in": 3522, "out": 2026, "cw": 0, "cr": 0, "$": 0.20478}
+{"ts": "2026-08-05T11:27:56.893114+00:00", "sid": "986d175a", "tkr": "TEST", "op": "verification", "mdl": "claude-opus-4-6", "in": 6000, "out": 3000, "cw": 1000, "cr": 2000, "$": 0.33675, "uid": 1}
+{"ts": "2026-08-06T09:39:33.208063+00:00", "sid": "e51b0e67", "tkr": "VERIFY", "op": "synthesis", "mdl": "claude-opus-4-6", "in": 6000, "out": 3000, "cw": 1000, "cr": 2000, "$": 0.33675, "uid": 1}
+{"ts": "2026-08-06T09:39:36.317040+00:00", "sid": "e51b0e67", "tkr": "VERIFY", "op": "technical_agent", "mdl": "claude-sonnet-4-6", "in": 4000, "out": 1500, "cw": 0, "cr": 0, "$": 0.0345, "uid": 1}
+{"ts": "2026-08-10T17:47:03.859311+00:00", "sid": "bcecc874", "tkr": "ANET", "op": "technical_agent", "mdl": "claude-sonnet-4-6", "in": 925, "out": 164, "cw": 0, "cr": 0, "$": 0.005235, "uid": null}
+{"ts": "2026-08-10T17:47:15.216895+00:00", "sid": "bcecc874", "tkr": "ANET", "op": "sentiment_agent", "mdl": "claude-sonnet-4-6", "in": 1418, "out": 406, "cw": 1325, "cr": 0, "$": 0.015313, "uid": null}
+{"ts": "2026-08-10T17:47:24.348299+00:00", "sid": "bcecc874", "tkr": "ANET", "op": "fundamental_agent", "mdl": "claude-sonnet-4-6", "in": 748, "out": 419, "cw": 2043, "cr": 0, "$": 0.01619, "uid": null}
+{"ts": "2026-08-10T17:48:43.478728+00:00", "sid": "bcecc874", "tkr": "ANET", "op": "synthesis", "mdl": "claude-opus-4-6", "in": 3412, "out": 1717, "cw": 0, "cr": 0, "$": 0.179955, "uid": null}
+{"ts": "2026-08-10T17:49:47.596053+00:00", "sid": "bcecc874", "tkr": "TSLA", "op": "technical_agent", "mdl": "claude-sonnet-4-6", "in": 913, "out": 192, "cw": 0, "cr": 0, "$": 0.005619, "uid": null}
+{"ts": "2026-08-10T17:49:51.886341+00:00", "sid": "bcecc874", "tkr": "TSLA", "op": "fundamental_agent", "mdl": "claude-sonnet-4-6", "in": 748, "out": 433, "cw": 0, "cr": 2043, "$": 0.009352, "uid": null}
+{"ts": "2026-08-10T17:49:57.436793+00:00", "sid": "bcecc874", "tkr": "TSLA", "op": "sentiment_agent", "mdl": "claude-sonnet-4-6", "in": 1508, "out": 465, "cw": 0, "cr": 1325, "$": 0.011897, "uid": null}
+{"ts": "2026-08-10T17:50:49.842758+00:00", "sid": "bcecc874", "tkr": "TSLA", "op": "synthesis", "mdl": "claude-opus-4-6", "in": 3536, "out": 1877, "cw": 0, "cr": 0, "$": 0.193815, "uid": null}
+{"ts": "2026-08-10T18:20:32.112106+00:00", "sid": "bcecc874", "tkr": "SNDK", "op": "technical_agent", "mdl": "claude-sonnet-4-6", "in": 970, "out": 218, "cw": 0, "cr": 0, "$": 0.00618, "uid": null}
+{"ts": "2026-08-10T18:20:34.788082+00:00", "sid": "bcecc874", "tkr": "SNDK", "op": "fundamental_agent", "mdl": "claude-sonnet-4-6", "in": 745, "out": 444, "cw": 2043, "cr": 0, "$": 0.016556, "uid": null}
+{"ts": "2026-08-10T18:20:40.462844+00:00", "sid": "bcecc874", "tkr": "SNDK", "op": "sentiment_agent", "mdl": "claude-sonnet-4-6", "in": 1365, "out": 519, "cw": 1325, "cr": 0, "$": 0.016849, "uid": null}
+{"ts": "2026-08-10T18:21:37.110694+00:00", "sid": "bcecc874", "tkr": "SNDK", "op": "synthesis", "mdl": "claude-opus-4-6", "in": 3600, "out": 2401, "cw": 0, "cr": 0, "$": 0.234075, "uid": null}
+{"ts": "2026-08-10T18:26:14.278903+00:00", "sid": "bcecc874", "tkr": "CEG", "op": "technical_agent", "mdl": "claude-sonnet-4-6", "in": 909, "out": 164, "cw": 0, "cr": 0, "$": 0.005187, "uid": null}
+{"ts": "2026-08-10T18:26:19.773390+00:00", "sid": "bcecc874", "tkr": "CEG", "op": "fundamental_agent", "mdl": "claude-sonnet-4-6", "in": 748, "out": 438, "cw": 2043, "cr": 0, "$": 0.016475, "uid": null}
+{"ts": "2026-08-10T18:26:23.899257+00:00", "sid": "bcecc874", "tkr": "CEG", "op": "sentiment_agent", "mdl": "claude-sonnet-4-6", "in": 1317, "out": 467, "cw": 1325, "cr": 0, "$": 0.015925, "uid": null}
+{"ts": "2026-08-10T18:27:11.039044+00:00", "sid": "bcecc874", "tkr": "CEG", "op": "synthesis", "mdl": "claude-opus-4-6", "in": 3517, "out": 1751, "cw": 0, "cr": 0, "$": 0.18408, "uid": null}
