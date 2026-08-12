@@ -363,53 +363,72 @@ class ResetConfirmIn(BaseModel):
 @router.post("/reset-request")
 def reset_request(body: ResetRequestIn, _: None = SecretOnly) -> dict:
     """
-    Issue a reset code and email it.
+    Issue a reset code and deliver it — by email when a transport exists,
+    otherwise by RELAYING it to the site owner over Telegram, who passes
+    it to the user through any channel they trust. Telegram is plain
+    HTTPS, so it works on Vercel where outbound SMTP is blocked.
 
     The response NEVER reveals whether the address belongs to an
-    account. auth_db.create_password_reset_code returns None both for an
-    unknown email and for one still inside the 60s cooldown, and either
-    way this reports the same thing — otherwise the endpoint becomes a
-    way to enumerate who has an account here.
-
-    `delivered` is about email transport, not about whether a code was
-    made. It is False when SMTP is unconfigured, because the dev-file
-    fallback writes somewhere nobody can read in a serverless function;
-    the UI uses it to say "email isn't set up" rather than leaving
-    someone waiting for a message that will never arrive.
+    account. `delivered`/`relayed` depend only on server configuration,
+    which is identical for every address — so the endpoint still cannot
+    be used to enumerate who is registered.
     """
     email = (body.email or "").strip()
-    generic = {"ok": True, "delivered": True}
-
-    # Check transport BEFORE issuing anything. Done the other way round,
-    # the 60-second cooldown short-circuits first and the caller is told
-    # "a code is on its way" when the server has no way to send one —
-    # true of any address, so reporting it leaks nothing.
-    if not email_sender.is_configured():
-        return {"ok": True, "delivered": False}
-
+    generic = {"ok": True, "delivered": True, "relayed": False}
     if not email:
         return generic
 
-    code = auth_db.create_password_reset_code(email)
-    if code is None:
-        return generic
-
-    result = email_sender.send_email(
-        to_addr=email,
-        subject="Your Beat the ASPP password reset code",
-        body=(
-            f"Your password reset code is: {code}\n\n"
-            "It expires in 15 minutes and can only be used once.\n\n"
-            "If you did not request this, you can ignore this email — "
-            "your password has not changed."
-        ),
+    # Config-only facts, deliberately independent of the email.
+    can_email = email_sender.is_configured()
+    owner_id = int(os.environ.get("OWNER_USER_ID", "1"))
+    try:
+        o_tok, o_chat = auth_db.get_telegram_credentials(owner_id)
+    except Exception:
+        o_tok, o_chat = None, None
+    can_relay = bool(
+        (os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID"))
+        or (o_tok and o_chat)
     )
-    if not result.get("sent"):
-        # Server log only — the API response must stay a bare boolean so
-        # SMTP internals never reach a browser. Without this line the
-        # actual failure (auth? blocked port? DNS?) is invisible.
-        print(f"[reset-request] send failed: {result.get('error')}")
-    return {"ok": True, "delivered": bool(result.get("sent"))}
+
+    # None here means unknown email OR the 60s cooldown — either way the
+    # caller is told the same story.
+    code = auth_db.create_password_reset_code(email)
+
+    if can_email:
+        if code is None:
+            return generic
+        result = email_sender.send_email(
+            to_addr=email,
+            subject="Your Beat the ASPP password reset code",
+            body=(
+                f"Your password reset code is: {code}\n\n"
+                "It expires in 15 minutes and can only be used once.\n\n"
+                "If you did not request this, you can ignore this email — "
+                "your password has not changed."
+            ),
+        )
+        if result.get("sent"):
+            return generic
+        print(f"[reset-request] email send failed: {result.get('error')}")
+        # fall through: the relay is the backup channel
+
+    if can_relay:
+        if code:
+            from alerts.telegram import send_alert
+            r = send_alert(
+                "🔑 <b>Password reset requested</b>\n"
+                f"Account: {email}\n"
+                f"Code: <code>{code}</code>\n"
+                "Valid 15 minutes, single use.\n"
+                "Send it to the user only if the request is legitimate.",
+                token=o_tok or None,
+                chat_id=o_chat or None,
+            )
+            if not r.get("success"):
+                print(f"[reset-request] telegram relay failed: {r.get('error')}")
+        return {"ok": True, "delivered": False, "relayed": True}
+
+    return {"ok": True, "delivered": False, "relayed": False}
 
 
 @router.post("/reset-confirm")

@@ -28,22 +28,37 @@ export async function requestCode(
   }
 
   try {
-    const res = await pyFetchNoSession<{ ok: boolean; delivered: boolean }>(
-      "/api/py/reset-request",
-      { method: "POST", body: JSON.stringify({ email }) },
-    );
+    const res = await pyFetchNoSession<{
+      ok: boolean;
+      delivered: boolean;
+      relayed?: boolean;
+    }>("/api/py/reset-request", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+
+    if (!res.delivered && res.relayed) {
+      // No email transport, but the request was relayed to the site
+      // owner, who sends the code personally. Same message whether or
+      // not the address has an account — no enumeration.
+      return {
+        stage: "verify",
+        email,
+        notice:
+          "Your request was sent to the site owner for approval. If an " +
+          `account exists for ${email}, you'll receive a 6-digit code ` +
+          "from them shortly — enter it below with your new password.",
+      };
+    }
 
     if (!res.delivered) {
-      // There is no way to send the code (the platform blocks SMTP and
-      // no email API is configured yet). Say so in words meant for the
-      // person reading them — an end user cannot set env vars, but they
-      // can ask the owner, who can mint them a code by hand.
+      // No transport at all — the owner has to be contacted by hand.
       return {
         stage: "request",
         error:
-          "Email delivery isn't set up yet, so a code can't be sent " +
-          "automatically. Ask the site owner to reset your password — " +
-          "they can give you a reset code to enter below.",
+          "Password reset isn't available automatically right now. " +
+          "Contact the site owner directly — they can give you a reset " +
+          "code to enter here.",
       };
     }
   } catch (err) {
