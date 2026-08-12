@@ -143,7 +143,8 @@ export function AnalysisClient({
 
   const running = busy === "running";
 
-  const outOfRuns = quota !== null && quota.remaining <= 0;
+  // limit 0 = the deployment runs uncapped; never disable for quota.
+  const outOfRuns = quota !== null && quota.limit > 0 && quota.remaining <= 0;
 
   return (
     <>
@@ -228,7 +229,7 @@ export function AnalysisClient({
                 </option>
               ))}
             </select>
-            {quota && (
+            {quota && quota.limit > 0 && (
               <span className="text-caption text-faint">
                 {quota.remaining} of {quota.limit} runs left today
               </span>

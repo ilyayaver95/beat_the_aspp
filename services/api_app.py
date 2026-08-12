@@ -65,9 +65,11 @@ router = APIRouter()
 
 _INTERNAL_SECRET = os.environ.get("INTERNAL_API_SECRET", "")
 
-# Each analysis is four LLM calls billed to the server's own keys, and
-# registration is open — so runs are capped per user per day.
-MAX_RUNS_PER_DAY = int(os.environ.get("ANALYSIS_MAX_RUNS_PER_DAY", "10"))
+# Daily per-user cap on analysis runs. 0 disables the cap entirely —
+# the owner's explicit choice (2026-08-12), accepting that each run is
+# four LLM calls billed to the server's keys when a user has none of
+# their own. Set ANALYSIS_MAX_RUNS_PER_DAY to a number to reinstate it.
+MAX_RUNS_PER_DAY = int(os.environ.get("ANALYSIS_MAX_RUNS_PER_DAY", "0"))
 
 
 # ── Auth dependency ───────────────────────────────────────────────
@@ -643,6 +645,9 @@ def get_analysis(ticker: str = Query(...), _: int = UserId) -> dict:
 @router.get("/analysis-quota")
 def analysis_quota(user_id: int = UserId) -> dict:
     used = _runs_in_last_day(user_id)
+    if MAX_RUNS_PER_DAY <= 0:
+        # limit 0 = uncapped; the UI hides the counter entirely.
+        return {"used": used, "limit": 0, "remaining": 0}
     return {"used": used, "limit": MAX_RUNS_PER_DAY,
             "remaining": max(0, MAX_RUNS_PER_DAY - used)}
 
@@ -720,7 +725,7 @@ def analyze(body: AnalyzeIn, user_id: int = UserId) -> dict:
             )
 
     used = _runs_in_last_day(user_id)
-    if used >= MAX_RUNS_PER_DAY:
+    if MAX_RUNS_PER_DAY > 0 and used >= MAX_RUNS_PER_DAY:
         raise HTTPException(
             429,
             f"You have used all {MAX_RUNS_PER_DAY} analyses for today. "
