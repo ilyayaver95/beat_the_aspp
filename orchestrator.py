@@ -118,10 +118,18 @@ def run_analysis(
     market_data = news_articles = None
 
     # Worker threads need the same progress callback so llm_client retries
-    # inside agent calls can also emit live events to the UI.
+    # inside agent calls can also emit live events to the UI — and the
+    # same cost-tracker user. set_user() is thread-local, so without this
+    # every agent call was logged with user_id NULL and "my costs" showed
+    # only the synthesis call: 19 of the first 20 real rows were
+    # unattributed.
+    import cost_tracker as _ct
+    _run_uid = _ct._get_user()
+
     def _worker_init():
         if progress_callback is not None:
             set_progress_callback(progress_callback)
+        _ct.set_user(_run_uid)
 
     with ThreadPoolExecutor(max_workers=max_workers, initializer=_worker_init) as executor:
         futures = {

@@ -50,12 +50,14 @@ export function AnalysisClient({
   initialQuota,
   initialFavorites,
   initialCosts,
+  costsAllScope,
   providers,
 }: {
   initialStored: AnalysisSummary[];
   initialQuota: Quota | null;
   initialFavorites: GridRow[];
   initialCosts: Costs | null;
+  costsAllScope?: boolean;
   providers: Provider[];
 }) {
   const [ticker, setTicker] = useState("");
@@ -359,7 +361,7 @@ export function AnalysisClient({
         </section>
       )}
 
-      <CostPanel initial={initialCosts} />
+      <CostPanel initial={initialCosts} canSeeAll={costsAllScope} />
 
       {stored.length > 0 && (
         <section>

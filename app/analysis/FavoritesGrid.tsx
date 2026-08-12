@@ -11,7 +11,7 @@
  * without anyone asking for it. "Scan" refreshes explicitly, one ticker
  * at a time so progress is visible and a failure is per-ticker.
  */
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 
 import { ProgressTape } from "@/components/ProgressTape";
 
@@ -51,7 +51,10 @@ export function FavoritesGrid({
   const [scanning, setScanning] = useState<{ at: number; of: number } | null>(
     null,
   );
-  const [stop, setStop] = useState(false);
+  // A ref, not state: the running scan loop is one async closure, and a
+  // state value captured at its start never updates — which is exactly
+  // why the Stop button did nothing. A ref is read fresh each iteration.
+  const stopRef = useRef(false);
 
   async function refresh() {
     const res = await fetch("/api/favorites");
@@ -98,11 +101,11 @@ export function FavoritesGrid({
    * uses whatever you picked rather than a hardcoded one.
    */
   async function scanAll() {
-    setStop(false);
+    stopRef.current = false;
     setError(null);
     const list = rows.map((r) => r.ticker);
     for (let i = 0; i < list.length; i++) {
-      if (stop) break;
+      if (stopRef.current) break;
       setScanning({ at: i + 1, of: list.length });
       const err = await onScan(list[i]);
       if (err) {
@@ -133,7 +136,7 @@ export function FavoritesGrid({
           {scanning ? (
             <button
               type="button"
-              onClick={() => setStop(true)}
+              onClick={() => { stopRef.current = true; }}
               className="min-h-[34px] rounded-ctl border border-line px-3 text-caption text-ink hover:bg-wash"
             >
               Stop

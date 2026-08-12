@@ -999,6 +999,11 @@ def costs(scope: str = Query("me"), user_id: int = UserId) -> dict:
     deployment, which is what the person paying the bill wants to see.
     """
     import cost_tracker
+    owner_id = int(os.environ.get("OWNER_USER_ID", "1"))
+    # Deployment-wide spend is the bill-payer's business; everyone else
+    # is silently scoped to themselves whatever they ask for.
+    if scope == "all" and user_id != owner_id:
+        scope = "me"
     return cost_tracker.db_stats(None if scope == "all" else user_id)
 
 

@@ -55,6 +55,9 @@ export default async function AnalysisPage() {
           initialQuota={quota}
           initialFavorites={favorites}
           initialCosts={costs}
+          costsAllScope={
+            String(session.user.id) === (process.env.OWNER_USER_ID ?? "1")
+          }
           providers={providers}
         />
       </div>

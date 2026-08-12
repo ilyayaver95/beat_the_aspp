@@ -50,7 +50,16 @@ function Col({ label, b }: { label: string; b: Bucket }) {
   );
 }
 
-export function CostPanel({ initial }: { initial: Costs | null }) {
+export function CostPanel({
+  initial,
+  canSeeAll = false,
+}: {
+  initial: Costs | null;
+  // Deployment-wide spend is the bill-payer's view; everyone else gets
+  // only their own numbers (the API enforces this too — hiding the
+  // toggle is UX, not security).
+  canSeeAll?: boolean;
+}) {
   const [scope, setScope] = useState<"me" | "all">("me");
   const [costs, setCosts] = useState<Costs | null>(initial);
   const [open, setOpen] = useState(false);
@@ -102,10 +111,12 @@ export function CostPanel({ initial }: { initial: Costs | null }) {
         <div className="border-t border-line p-4">
           <div className="mb-3 flex gap-1 rounded-ctl bg-app p-1">
             {(
-              [
-                ["me", "Mine"],
-                ["all", "Everyone"],
-              ] as const
+              (canSeeAll
+                ? ([
+                    ["me", "Mine"],
+                    ["all", "Everyone"],
+                  ] as const)
+                : ([["me", "Mine"]] as const))
             ).map(([v, label]) => (
               <button
                 key={v}
