@@ -410,7 +410,21 @@ def reset_request(body: ResetRequestIn, _: None = SecretOnly) -> dict:
         if result.get("sent"):
             return generic
         print(f"[reset-request] email send failed: {result.get('error')}")
-        # fall through: the relay is the backup channel
+        # Email was CLAIMED by config but failed. Still relay the code to
+        # the owner so the user can be helped — but respond GENERIC, the
+        # same answer an unknown address got two branches up. Answering
+        # "relayed" here and "delivered" there would make account
+        # existence readable off the response shape.
+        if can_relay:
+            from alerts.telegram import send_alert
+            send_alert(
+                "🔑 <b>Password reset requested</b> (email transport failing)\n"
+                f"Account: {email}\nCode: <code>{code}</code>\n"
+                "Valid 15 minutes, single use.",
+                token=o_tok or None,
+                chat_id=o_chat or None,
+            )
+        return generic
 
     if can_relay:
         if code:
