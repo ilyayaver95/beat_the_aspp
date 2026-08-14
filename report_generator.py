@@ -330,6 +330,48 @@ def _build_chart(ticker: str, market_data: dict, tech: TechnicalReport) -> str:
         except Exception:
             pass
 
+    # ── MA touches ────────────────────────────────────────────────────
+    # A "touch" = the candle's range reaches the average after the prior
+    # bar was clear of it — the first contact of each test, not every bar
+    # of a ride along the line. One circle per test, drawn ON the average
+    # in that line's own colour, so "held the 150" moments read at a
+    # glance instead of being inferred from candle/line proximity.
+    ma_lines = []
+    if len(df) >= 20:
+        ma_lines.append(("EMA 20", close.ewm(span=20, adjust=False).mean(), "#3987e5"))
+    if len(df) >= 50:
+        ma_lines.append(("EMA 50", close.ewm(span=50, adjust=False).mean(), "#d95926"))
+    try:
+        # SMA150 needs the full history, then aligned to the plotted tail.
+        _sma150 = market_data["df"]["Close"].rolling(150).mean().tail(len(df))
+        _sma150.index = df.index
+        ma_lines.append(("SMA 150", _sma150, "#c8cfdd"))
+    except Exception:
+        pass
+
+    for label, series, color in ma_lines:
+        xs, ys = [], []
+        prev_contact = False
+        for idx in range(len(df)):
+            ma_v = series.iloc[idx]
+            if ma_v != ma_v:  # NaN warm-up bars
+                prev_contact = False
+                continue
+            lo_v, hi_v = float(df["Low"].iloc[idx]), float(df["High"].iloc[idx])
+            contact = lo_v <= float(ma_v) <= hi_v
+            if contact and not prev_contact:
+                xs.append(df.index[idx])
+                ys.append(float(ma_v))
+            prev_contact = contact
+        if xs:
+            fig.add_trace(go.Scatter(
+                x=xs, y=ys, mode="markers", name=f"{label} touch",
+                marker=dict(symbol="circle-open", size=11, color=color,
+                            line=dict(width=2.2, color=color)),
+                showlegend=False,
+                hovertemplate=f"Touched {label}: $%{{y:.2f}}<extra></extra>",
+            ), row=1, col=1)
+
     # ── Info overlay — top left (Micha style) ─────────────────────────
     atr = market_data.get("atr", {})
     ma_data = market_data.get("moving_averages", {})
