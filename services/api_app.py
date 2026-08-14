@@ -989,6 +989,11 @@ def favorites_grid(user_id: int = UserId) -> list[dict]:
             if was and price:
                 row["change_since_pct"] = round((price - was) / was * 100, 2)
         out.append(row)
+    # Latest-analysed first; alphabetical within the same run and for the
+    # never-analysed tail. Two stable passes: alpha, then date descending
+    # ("" sorts after every real date under reverse).
+    out.sort(key=lambda r: r["ticker"])
+    out.sort(key=lambda r: r.get("analysis_date") or "", reverse=True)
     return out
 
 

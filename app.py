@@ -1093,6 +1093,15 @@ def _render_favorites_grid(fav_tickers: list[str]) -> None:
 
     payloads = _grid_payloads(tuple(fav_tickers))
 
+    # Same ordering as the web grid: latest-analysed first, alphabetical
+    # within a batch, never-analysed last.
+    fav_tickers = sorted(fav_tickers)
+    fav_tickers = sorted(
+        fav_tickers,
+        key=lambda t: (payloads.get(t) or {}).get("analysis_date") or "",
+        reverse=True,
+    )
+
     cols_per_row = 3
     for row_start in range(0, len(fav_tickers), cols_per_row):
         row = fav_tickers[row_start:row_start + cols_per_row]
