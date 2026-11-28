@@ -18,6 +18,7 @@ FEATURES:
 import json
 import os
 import glob
+import html
 import traceback
 from datetime import datetime
 
@@ -77,30 +78,43 @@ except Exception as _e:
 # are managed per-session from st.session_state via _apply_user_keys().
 _DEPLOYER_ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 _DEPLOYER_GROQ_KEY      = os.environ.get("GROQ_API_KEY", "")
+_DEPLOYER_GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "") or os.environ.get("GOOGLE_API_KEY", "")
 
 
-def _apply_user_keys() -> None:
+def _apply_user_keys(user_id: int | None = None) -> None:
     """
-    Apply this session's API keys to os.environ.
+    Apply this user's API keys to os.environ.
 
-    Precedence: user-pasted key (st.session_state) > deployer key (snapshot above).
-    Called at the top of every script rerun so each user sees their own keys.
+    Precedence: key typed this session > key saved on the account >
+    deployer key from .env.
+
+    Keys saved on the account are the same ones the web app uses, so a
+    key entered in either place works in both. They were previously
+    session-only, which meant re-pasting them on every rerun and no
+    sharing with the deployed app at all.
     """
+    saved = {"anthropic_key": "", "groq_key": "", "gemini_key": ""}
+    uid = user_id or st.session_state.get("_uid")
+    if uid:
+        try:
+            saved = _api_keys_for(uid)
+        except Exception:
+            pass
+
     user_anth = st.session_state.get("user_anthropic_key", "").strip()
     user_groq = st.session_state.get("user_groq_key", "").strip()
+    user_gem = st.session_state.get("user_gemini_key", "").strip()
 
-    eff_anth = user_anth or _DEPLOYER_ANTHROPIC_KEY
-    eff_groq = user_groq or _DEPLOYER_GROQ_KEY
-
-    if eff_anth:
-        os.environ["ANTHROPIC_API_KEY"] = eff_anth
-    else:
-        os.environ.pop("ANTHROPIC_API_KEY", None)
-
-    if eff_groq:
-        os.environ["GROQ_API_KEY"] = eff_groq
-    else:
-        os.environ.pop("GROQ_API_KEY", None)
+    for env_name, typed, stored, deployer in (
+        ("ANTHROPIC_API_KEY", user_anth, saved["anthropic_key"], _DEPLOYER_ANTHROPIC_KEY),
+        ("GROQ_API_KEY", user_groq, saved["groq_key"], _DEPLOYER_GROQ_KEY),
+        ("GEMINI_API_KEY", user_gem, saved["gemini_key"], _DEPLOYER_GEMINI_KEY),
+    ):
+        effective = typed or stored or deployer
+        if effective:
+            os.environ[env_name] = effective
+        else:
+            os.environ.pop(env_name, None)
 
 
 _apply_user_keys()
@@ -124,12 +138,64 @@ _USER_ID = int(_USER["id"])
 
 
 # ── Helpers ────────────────────────────────────────────────────────
+@st.cache_data(ttl=300, show_spinner=False)
+def _favorites_for(user_id: int) -> list[str]:
+    """
+    The favourites list, cached across reruns.
+
+    Read on every rerun to build the sidebar, and a remote round trip
+    measured ~640 ms — paid on every click for a list that only changes
+    when the user edits it. save_favorites is the single write path, so
+    invalidating there is sufficient.
+    """
+    return auth_db.get_favorites(user_id)
+
+
+# Account settings, read on every rerun to draw the sidebar. Three
+# separate round trips measured ~2.0s per interaction for values that
+# change only when the user saves them.
+@st.cache_data(ttl=300, show_spinner=False)
+def _api_keys_for(user_id: int):
+    return auth_db.get_api_keys(user_id)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _telegram_for(user_id: int):
+    return auth_db.get_telegram_credentials(user_id)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _local_llm_for(user_id: int):
+    return auth_db.get_local_llm(user_id)
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _local_models_for(base_url: str) -> list[str]:
+    """
+    Models the self-hosted server currently serves.
+
+    Cached because Streamlit reruns this script on every interaction and
+    the answer changes only when the user loads a different model in
+    their app. The 60s TTL is short enough that a newly downloaded model
+    shows up without a restart.
+    """
+    from llm_client import get_available_local_models
+    return get_available_local_models(base_url, timeout=3)
+
+
+def _invalidate_account() -> None:
+    """Call after any write to account settings."""
+    for f in (_api_keys_for, _telegram_for, _local_llm_for):
+        f.clear()
+
+
 def load_favorites() -> list[str]:
-    return auth_db.get_favorites(_USER_ID)
+    return _favorites_for(_USER_ID)
 
 
 def save_favorites(favs: list[str]) -> None:
     auth_db.set_favorites(_USER_ID, favs)
+    _favorites_for.clear()      # the cached copy is now wrong
 
 
 def get_saved_reports(ticker: str) -> list[tuple[str, str]]:
@@ -147,7 +213,8 @@ def get_saved_reports(ticker: str) -> list[tuple[str, str]]:
 
 
 def run_analysis_cached(ticker: str, provider: str, model: str,
-                        period: str = "1y", progress_callback=None) -> tuple:
+                        period: str = "1y", progress_callback=None,
+                        base_url: str | None = None) -> tuple:
     """Run the full analysis and return (FinalReport, html_path)."""
     from orchestrator import run_analysis
     report = run_analysis(
@@ -155,9 +222,11 @@ def run_analysis_cached(ticker: str, provider: str, model: str,
         period=period,
         stream_output=False,
         llm_provider=provider,
-        llm_model=model if provider in ("ollama", "groq") else None,
+        # "api" is the only provider whose model is fixed by the client.
+        llm_model=model if provider != "api" else None,
         progress_callback=progress_callback,
         open_browser=False,  # Streamlit renders the HTML inline; no popup tabs.
+        base_url=base_url,
     )
     date_str = datetime.now().strftime("%Y-%m-%d")
     pattern = f"reports/{ticker}_{date_str}.html"
@@ -211,58 +280,75 @@ render_sidebar_user_box()
 
 with st.sidebar:
     # ── API Keys (Bring Your Own) ──────────────────────────────────────
-    _has_deployer_anth = bool(_DEPLOYER_ANTHROPIC_KEY)
-    _has_deployer_groq = bool(_DEPLOYER_GROQ_KEY)
-    _has_user_anth = bool(st.session_state.get("user_anthropic_key", "").strip())
-    _has_user_groq = bool(st.session_state.get("user_groq_key", "").strip())
+    #
+    # Saved on the account, not just the session: the same keys are used
+    # by the web app, and a session-only key had to be re-pasted on every
+    # rerun. A blank box means "leave the saved key alone".
+    _saved_keys = _api_keys_for(_USER_ID)
+    st.session_state["_uid"] = _USER_ID
 
-    _keys_needed = not (_has_deployer_groq or _has_user_groq or _has_deployer_anth or _has_user_anth)
+    _deployer = {
+        "groq": bool(_DEPLOYER_GROQ_KEY),
+        "gemini": bool(_DEPLOYER_GEMINI_KEY),
+        "anthropic": bool(_DEPLOYER_ANTHROPIC_KEY),
+    }
+    _keys_needed = not (
+        any(_deployer.values()) or any(_saved_keys.values())
+    )
+
+    def _save_keys() -> None:
+        """Persist whatever was typed; blanks keep the stored value."""
+        try:
+            _invalidate_account()
+            auth_db.set_api_keys(
+                _USER_ID,
+                anthropic_key=st.session_state.get("user_anthropic_key", "").strip()
+                or _saved_keys["anthropic_key"],
+                groq_key=st.session_state.get("user_groq_key", "").strip()
+                or _saved_keys["groq_key"],
+                gemini_key=st.session_state.get("user_gemini_key", "").strip()
+                or _saved_keys["gemini_key"],
+            )
+        except ValueError as exc:
+            st.error(str(exc))
+        _apply_user_keys(_USER_ID)
+
     with st.expander("🔑 API Keys", expanded=_keys_needed):
         st.caption(
-            "Paste your own keys to use your own account (and avoid sharing "
-            "the deployer's free-tier quota). Keys live only in your browser "
-            "session and are never saved."
+            "Paste your own keys to draw on your own quota instead of the "
+            "deployer's. Saved to your account, so the web app uses them too. "
+            "Leave a box blank to keep the key already saved."
         )
 
-        # ── Groq (free) ────────────────────────────────────────────
-        if _has_user_groq:
-            st.success("Groq: using **your** key — drawing from your free-tier quota.")
-        elif _has_deployer_groq:
-            st.info("Groq: using deployer's key (free for you, shared quota).")
-        else:
-            st.warning("Groq: no key configured — Groq mode will fail.")
+        for _label, _field, _placeholder, _help, _stored_key, _dep_key, _note in (
+            ("Groq API Key (free)", "user_groq_key", "gsk_...",
+             "Free key at https://console.groq.com/keys",
+             "groq_key", "groq", "free tier"),
+            ("Gemini API Key (free)", "user_gemini_key", "AIza...",
+             "Free key at https://aistudio.google.com/apikey",
+             "gemini_key", "gemini", "free tier"),
+            ("Anthropic API Key (paid)", "user_anthropic_key", "sk-ant-api03-...",
+             "Get one at https://console.anthropic.com/settings/keys",
+             "anthropic_key", "anthropic", "your account is charged"),
+        ):
+            if _saved_keys[_stored_key]:
+                st.success(f"{_label.split(' API')[0]}: using **your** key (…{_saved_keys[_stored_key][-4:]}).")
+            elif _deployer[_dep_key]:
+                st.info(f"{_label.split(' API')[0]}: using the deployer's key ({_note}).")
+            else:
+                st.warning(f"{_label.split(' API')[0]}: no key — this provider will fail.")
 
-        st.text_input(
-            "Groq API Key (free)",
-            key="user_groq_key",
-            type="password",
-            placeholder="gsk_...",
-            help="Free key at https://console.groq.com/keys — overrides the deployer's key",
-            on_change=_apply_user_keys,
-        )
-
-        st.divider()
-        st.caption("**Anthropic (higher quality, paid):**")
-
-        # ── Anthropic (paid) ───────────────────────────────────────
-        if _has_user_anth:
-            st.success("Anthropic: using **your** key — your account is being charged.")
-        elif _has_deployer_anth:
-            st.info("Anthropic: using deployer's key (free for you).")
-        else:
-            st.caption("Anthropic: no key set — Anthropic mode will fail.")
-
-        st.text_input(
-            "Anthropic API Key",
-            key="user_anthropic_key",
-            type="password",
-            placeholder="sk-ant-api03-...",
-            help="Get one at https://console.anthropic.com/settings/keys",
-            on_change=_apply_user_keys,
-        )
+            st.text_input(
+                _label,
+                key=_field,
+                type="password",
+                placeholder=_placeholder,
+                help=_help,
+                on_change=_save_keys,
+            )
 
     # ── Telegram alerts (per-user, saved in DB) ────────────────────
-    _tg_token_saved, _tg_chat_saved = auth_db.get_telegram_credentials(_USER_ID)
+    _tg_token_saved, _tg_chat_saved = _telegram_for(_USER_ID)
     _tg_configured = bool(_tg_token_saved and _tg_chat_saved)
     with st.expander(
         "📱 Telegram Alerts" + (" ✅" if _tg_configured else ""),
@@ -303,6 +389,7 @@ with st.sidebar:
 
         if col_save.button("💾 Save", use_container_width=True, key="tg_save_btn"):
             try:
+                _invalidate_account()
                 auth_db.set_telegram_credentials(
                     _USER_ID,
                     st.session_state.get("tg_bot_token_input", ""),
@@ -340,6 +427,7 @@ with st.sidebar:
             disabled=not _tg_configured,
         ):
             auth_db.clear_telegram_credentials(_USER_ID)
+            _invalidate_account()
             st.session_state.pop("tg_bot_token_input", None)
             st.session_state.pop("tg_chat_id_input", None)
             st.rerun()
@@ -363,7 +451,9 @@ with st.sidebar:
 
             if col_btn.button(fav, key=f"fav_{fav}", use_container_width=True):
                 st.session_state["selected_ticker"] = fav
-                st.session_state.pop("view_cache", None)
+                # Deliberately does NOT clear the view any more. Views are
+                # kept per ticker, so switching shows that ticker's own
+                # report instead of throwing away the one you just ran.
                 st.rerun()
 
             # Toggle scan on/off — green when active, default when off
@@ -417,8 +507,8 @@ with st.sidebar:
                 "report. Each ticker uses the LLM provider selected on the right."
             ),
         ):
-            # Clear any other view so the grid takes over the main area.
-            st.session_state.pop("view_cache", None)
+            # The grid takes over the main area. Per-ticker views are left
+            # alone so they are still there when you come back to a ticker.
             st.session_state.pop("scan_results", None)
             st.session_state["scanning_tickers"] = set()
             st.session_state["show_favorites_grid"] = True
@@ -443,7 +533,34 @@ with st.sidebar:
     )
 
 
-# ── Main area ──────────────────────────────────────────────────────
+# ── Main area — two tabs in ONE script run ────────────────────────
+#
+# These used to be two Streamlit pages. Switching pages tears down one
+# script and runs the other from scratch, so the analysis screen lost its
+# state every time and both reloaded from zero. As tabs they are part of
+# the same run: switching is client-side, with no server round trip, and
+# whatever you typed on either screen is still there when you come back.
+#
+# The cost is that a rerun renders both panes. That is affordable only
+# because every read on both sides is cached now (4762ca2, 7410bf9) —
+# without that this would be a large regression, not an improvement.
+tab_analysis, tab_portfolio = st.tabs(["📈 Analysis", "💼 Portfolio"])
+
+# Filled FIRST, though it is displayed second. The analysis body below
+# ends in st.stop() on several paths, and st.stop() halts the entire
+# script run — anything not already written would simply never appear.
+# Tab order in the UI comes from the labels above, not from fill order.
+with tab_portfolio:
+    import portfolio_view
+    portfolio_view.render(_USER_ID)
+
+# Everything below belongs to the analysis tab. The container is entered
+# explicitly instead of with a `with` block so that ~1,100 lines of
+# existing top-level code keep their current indentation: indenting them
+# would also indent the multi-line strings inside, and four extra spaces
+# turns Markdown into a code block.
+tab_analysis.__enter__()
+
 st.title("📈 Beat the ASPP")
 st.caption("AI-Powered Stock Evaluation · Technical + Fundamental + Sentiment")
 
@@ -550,9 +667,9 @@ def _cost_tracker_panel() -> None:
                 )
 
         st.caption(
-            "Anthropic — Agents: claude-sonnet-4-6 · $3/M in · $15/M out  "
-            "· Synthesis: claude-opus-4-6 · $15/M in · $75/M out  "
-            "· Groq (llama-3.1-8b-instant) = $0.00  · Ollama = $0.00  "
+            "Anthropic — Agents: claude-sonnet-5-5 · $2/M in · $10/M out  "
+            "· Synthesis: claude-opus-5-5 · $4/M in · $20/M out  "
+            "· Groq (openai/gpt-oss-20b) = $0.00  · Ollama = $0.00  "
             "· Prompt caching active on Anthropic (system prompts cached → 90% cheaper on repeat runs)"
         )
 
@@ -567,13 +684,13 @@ def _cost_tracker_panel() -> None:
         avg_cr = est["cache_read"]
 
         cost_opus   = predict_analysis_cost(
-            "claude-opus-4-6", avg_in, avg_out, avg_cw, avg_cr
+            "claude-opus-5-5", avg_in, avg_out, avg_cw, avg_cr
         )
         cost_sonnet = predict_analysis_cost(
-            "claude-sonnet-4-6", avg_in, avg_out, avg_cw, avg_cr
+            "claude-sonnet-5-5", avg_in, avg_out, avg_cw, avg_cr
         )
         cost_haiku  = predict_analysis_cost(
-            "claude-haiku-4-5-20251001", avg_in, avg_out, avg_cw, avg_cr
+            "claude-haiku-5-5", avg_in, avg_out, avg_cw, avg_cr
         )
 
         p1, p2, p3, p4, p5 = st.columns(5)
@@ -662,51 +779,192 @@ def _format_age(analysis_date_str: str) -> str:
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
-def _fetch_sparkline_data(ticker: str) -> list[float] | None:
-    """Return ~30 trading days of closing prices for a tiny chart. Cached 30 min."""
+def _fetch_card_ohlc(ticker: str):
+    """
+    ~2 months of daily OHLC for a card's mini candlestick chart.
+
+    Cached hard: this grid draws 23 cards, and an uncached fetch per card
+    made "Analyze All Favorites" wait on 23 serial yfinance round trips
+    before showing anything.
+    """
     try:
         import yfinance as yf
-        hist = yf.Ticker(ticker).history(period="1mo", interval="1d")
+        hist = yf.Ticker(ticker).history(period="2mo", interval="1d")
         if hist is None or hist.empty:
             return None
-        closes = [float(x) for x in hist["Close"].tolist() if x == x]  # drop NaN
-        return closes or None
+        hist = hist[["Open", "High", "Low", "Close"]].dropna()
+        if hist.empty:
+            return None
+        hist.index = hist.index.tz_localize(None)
+        return hist
     except Exception:
         return None
 
 
-def _render_sparkline(ticker: str, current_price: float | None) -> None:
-    """Render a tiny price chart inside a card. No axes, just a line."""
-    import plotly.graph_objects as go
-    prices = _fetch_sparkline_data(ticker)
-    if not prices or len(prices) < 2:
+def _card_chart_svg(df) -> str:
+    """
+    A candlestick thumbnail as inline SVG.
+
+    This was a Plotly chart per card. Plotly is right for the full report,
+    but 23 of them meant 23 separate plotly.js instances mounting in the
+    page and ~216 KB of figure JSON — that is the redraw you could watch
+    crawling down the screen. An SVG is ~4 KB of markup the browser lays
+    out in one pass, with no JavaScript at all.
+
+    The trade is hover tooltips, which a 150px-tall thumbnail could not
+    show usefully anyway; the full chart in the report keeps Plotly.
+
+    Drawn in viewBox units so it scales to the column width, and font
+    sizes are in those same units or they would not scale with it.
+    """
+    W, H = 300.0, 150.0
+    L, R, T, B = 2.0, 40.0, 6.0, 20.0      # right/bottom gutters for labels
+    pw, ph = W - L - R, H - T - B
+
+    highs, lows = df["High"].tolist(), df["Low"].tolist()
+    opens, closes = df["Open"].tolist(), df["Close"].tolist()
+    dates = list(df.index)
+    n = len(dates)
+    hi, lo = max(highs), min(lows)
+    if hi <= lo:
+        hi, lo = hi + 1.0, lo - 1.0
+    pad = (hi - lo) * 0.06
+    hi, lo = hi + pad, lo - pad
+    span = hi - lo
+
+    y = lambda v: T + (hi - v) / span * ph
+    slot = pw / n
+    body = max(1.2, min(slot * 0.62, 7.0))
+
+    up, down = "#1a9e74", "#ef5a5a"
+    grid, ink = "rgba(128,128,128,0.28)", "rgba(128,128,128,0.95)"
+    out = []
+
+    # Horizontal price grid + right-hand labels.
+    for k in range(3):
+        v = lo + span * (k + 0.5) / 3
+        gy = y(v)
+        out.append(f"<line x1='{L:.1f}' y1='{gy:.1f}' x2='{L+pw:.1f}' y2='{gy:.1f}' "
+                   f"stroke='{grid}' stroke-width='.6'/>")
+        out.append(f"<text x='{L+pw+3:.1f}' y='{gy+3:.1f}' font-size='8' "
+                   f"fill='{ink}'>${v:,.0f}</text>")
+
+    # Vertical date grid + labels, at month boundaries where there is one.
+    marks, seen = [], set()
+    for i, d in enumerate(dates):
+        if d.month not in seen:
+            seen.add(d.month)
+            marks.append((i, d))
+    for i, d in marks[-3:]:
+        gx = L + slot * (i + 0.5)
+        out.append(f"<line x1='{gx:.1f}' y1='{T:.1f}' x2='{gx:.1f}' y2='{T+ph:.1f}' "
+                   f"stroke='{grid}' stroke-width='.6' stroke-dasharray='2 2'/>")
+        # Centred text near the left edge gets its first characters clipped
+        # ("16 Jun" rendered as "Jun"), so hold the label inside the box.
+        tx = min(max(gx, 18.0), L + pw - 18.0)
+        out.append(f"<text x='{tx:.1f}' y='{H-6:.1f}' font-size='8' fill='{ink}' "
+                   f"text-anchor='middle'>{d:%d %b}</text>")
+
+    # Candles: hollow up, filled down — direction survives colourblindness.
+    #
+    # Grouped by direction so stroke/fill are declared twice rather than
+    # once per candle, and wicks become one path per group instead of 41
+    # <line> elements. Same picture, roughly half the markup, and 23 of
+    # these go into the page at once.
+    wick = {True: [], False: []}
+    bodies = {True: [], False: []}
+    for i in range(n):
+        o, c, h, l = opens[i], closes[i], highs[i], lows[i]
+        cx = L + slot * (i + 0.5)
+        rising = c >= o
+        wick[rising].append(f"M{cx:.1f} {y(h):.1f}V{y(l):.1f}")
+        top, bot = y(max(o, c)), y(min(o, c))
+        bodies[rising].append(
+            f"<rect x='{cx-body/2:.1f}' y='{top:.1f}' width='{body:.1f}' "
+            f"height='{max(bot-top, 0.8):.1f}'/>"
+        )
+    for rising in (True, False):
+        if not bodies[rising]:
+            continue
+        col = up if rising else down
+        out.append(
+            f"<g stroke='{col}' stroke-width='.7' "
+            f"fill='{'none' if rising else col}'>"
+            f"<path d='{''.join(wick[rising])}' fill='none'/>"
+            + "".join(bodies[rising]) + "</g>"
+        )
+
+    return (f"<svg viewBox='0 0 {W:.0f} {H:.0f}' width='100%' "
+            f"style='display:block;height:auto' "
+            f"preserveAspectRatio='xMidYMid meet' aria-hidden='true'>"
+            + "".join(out) + "</svg>")
+
+
+def _render_card_chart(ticker: str) -> None:
+    """A small candlestick chart with a date and price grid."""
+    df = _fetch_card_ohlc(ticker)
+    if df is None or len(df) < 2:
         st.caption("📉 no chart data")
         return
-    first = prices[0]
-    last = prices[-1]
-    line_color = "#2ecc71" if last >= first else "#e74c3c"
-    fig = go.Figure(go.Scatter(
-        x=list(range(len(prices))), y=prices,
-        mode="lines", line=dict(color=line_color, width=2),
-        hovertemplate="$%{y:.2f}<extra></extra>",
-    ))
-    fig.update_layout(
-        height=90, margin=dict(l=0, r=0, t=4, b=4),
-        showlegend=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        xaxis=dict(visible=False, fixedrange=True),
-        yaxis=dict(visible=False, fixedrange=True),
-    )
-    st.plotly_chart(
-        fig, use_container_width=True,
-        config={"displayModeBar": False, "staticPlot": True},
-        key=f"sparkline_{ticker}",
-    )
+    st.markdown(_card_chart_svg(df), unsafe_allow_html=True)
+
+
+def _two_sentence_summary(text: str) -> str:
+    """
+    The first two sentences of the analyst thesis.
+
+    Split only where a period is followed by whitespace AND a capital, so
+    a price ("$255.67") never ends a sentence.
+
+    Corporate abbreviations need separate handling: "Amazon.com, Inc.
+    (AMZN) is in a strong uptrend." is ONE sentence, but the period after
+    "Inc." is followed by "(", so a naive split spent both slots on it and
+    the card showed half the summary it should have.
+    """
+    import re
+    clean = " ".join((text or "").split())
+    if not clean:
+        return ""
+
+    # Mask the period inside known abbreviations, split, then restore.
+    # Python's re needs fixed-width lookbehind, so alternation of
+    # different-length abbreviations cannot be expressed as one.
+    abbrevs = ("Inc", "Corp", "Ltd", "Co", "plc", "PLC", "LLC", "L.P", "S.A",
+               "N.V", "U.S", "Jr", "Sr", "St", "Mr", "Ms", "Dr", "vs", "etc",
+               "e.g", "i.e", "approx", "No")
+    SENTINEL = "\x00"
+    masked = clean
+    for a in abbrevs:
+        masked = masked.replace(f"{a}.", f"{a}{SENTINEL}")
+
+    parts = [x.replace(SENTINEL, ".")
+             for x in re.split(r"(?<=[.!?])\s+(?=[A-Z(\"'])", masked)]
+    out = " ".join(parts[:2]).strip()
+    # A thesis written as one long sentence would otherwise fill the card.
+    # Cut back to the last space so it never ends mid-word ("weighing o…").
+    if len(out) > 260:
+        cut = out[:257]
+        space = cut.rfind(" ")
+        if space > 200:          # only if a word boundary is reasonably near
+            cut = cut[:space]
+        out = cut.rstrip(" ,;:.") + "…"
+    return out
 
 
 def _render_favorite_card(ticker: str, payload: dict | None) -> None:
     """One card. payload is the dict from analysis_store.load_analysis or None."""
     final = (payload or {}).get("final", {}) if payload else {}
     error = (payload or {}).get("__error__") if payload else None
+    # The symbol alone is hard to read across 23 cards — BE, HIT and ONDS
+    # mean little at a glance. The web grid already shows the name; this
+    # is the same information for the Streamlit grid.
+    company = (final.get("company_name")
+               or (payload or {}).get("fundamental", {}).get("company_name")
+               or "") if payload else ""
+    # For BTCUSD and DEMO the "name" is just the symbol again; repeating it
+    # under the heading is noise, not information.
+    if company.strip().upper() == ticker.strip().upper():
+        company = ""
 
     verdict = final.get("verdict") or ""
     composite = final.get("composite_score")
@@ -717,13 +975,44 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
     target = final.get("price_target") or "—"
     age_str = _format_age((payload or {}).get("analysis_date", "")) if payload else ""
 
+    # Streamlit's own theme variables, not fixed hex. This card was
+    # written in dark-theme colours (#fff ticker, #eee price, #222 bar
+    # tracks) but the app runs on the default LIGHT theme — the ticker was
+    # white text on a white card, which is why it could not be read.
+    ink = "var(--text-color)"
+    muted = "rgba(128,128,128,0.95)"      # legible on either surface
+    track = "rgba(128,128,128,0.22)"
+
+    badge = ""
+    if verdict:
+        badge = (f"<span style='background:{_verdict_color(verdict)};color:#fff;"
+                 f"border-radius:5px;padding:3px 9px;font-weight:700;"
+                 f"font-size:.7rem;letter-spacing:.04em;white-space:nowrap'>"
+                 f"{html.escape(verdict)}</span>")
+
+    # Ticker and verdict share a row: the two facts you scan for first,
+    # side by side instead of stacked with the chart between them.
     st.markdown(
-        f"<div style='font-size:1.4rem;font-weight:700;color:#fff;"
-        f"margin-bottom:2px'>{ticker}</div>",
+        f"<div style='display:flex;align-items:center;justify-content:space-between;"
+        f"gap:8px'>"
+        f"<span style='font-size:1.6rem;font-weight:800;letter-spacing:-.02em;"
+        f"color:{ink};line-height:1.1'>{ticker}</span>{badge}</div>",
         unsafe_allow_html=True,
     )
+    if company:
+        # Escaped: names carry ampersands ("Kratos Defense & Security"),
+        # which would otherwise break the surrounding markup.
+        st.markdown(
+            f"<div style='font-size:.74rem;color:{muted};margin:1px 0 2px;"
+            f"white-space:nowrap;overflow:hidden;text-overflow:ellipsis' "
+            f"title='{html.escape(company, quote=True)}'>"
+            f"{html.escape(company)}</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
 
-    _render_sparkline(ticker, current if isinstance(current, (int, float)) else None)
+    _render_card_chart(ticker)
 
     if error:
         st.error(f"❌ {error}", icon="⚠️")
@@ -733,23 +1022,19 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
         st.caption("No analysis yet — press **📊 Analyze All Favorites** in the sidebar.")
         return
 
-    # Verdict badge
-    vcol = _verdict_color(verdict)
-    st.markdown(
-        f"<div style='background:{vcol};color:white;border-radius:6px;"
-        f"padding:4px 8px;text-align:center;font-weight:700;font-size:.85rem;"
-        f"margin:6px 0 4px 0'>{verdict or 'N/A'}</div>",
-        unsafe_allow_html=True,
-    )
-
-    # Composite score
+    # Score, then price, on one line each — the number large enough to read
+    # across the grid, the scale small enough not to compete with it.
     if isinstance(composite, (int, float)):
         cc = _score_color(composite)
+        price_str = f"${current:,.2f}" if isinstance(current, (int, float)) else "—"
         st.markdown(
-            f"<div style='text-align:center;margin:2px 0'>"
-            f"<span style='font-size:1.9rem;font-weight:700;color:{cc}'>"
-            f"{composite:.1f}</span>"
-            f"<span style='color:#888;font-size:.8rem'> / 10</span></div>",
+            f"<div style='display:flex;align-items:baseline;justify-content:space-between;"
+            f"margin:2px 0 6px'>"
+            f"<span><span style='font-size:1.75rem;font-weight:800;color:{cc};"
+            f"line-height:1'>{composite:.1f}</span>"
+            f"<span style='color:{muted};font-size:.75rem'> / 10</span></span>"
+            f"<span style='font-size:1rem;font-weight:700;color:{ink}'>{price_str}</span>"
+            f"</div>",
             unsafe_allow_html=True,
         )
 
@@ -760,11 +1045,13 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
         pct = max(0.0, min(1.0, val / 10.0)) * 100
         col = _score_color(val)
         st.markdown(
-            f"<div style='font-size:.72rem;color:#aaa;display:flex;justify-content:space-between'>"
+            f"<div style='font-size:.68rem;color:{muted};display:flex;"
+            f"justify-content:space-between;margin-bottom:1px'>"
             f"<span>{label}</span><span>{val:.1f}</span></div>"
-            f"<div style='background:#222;height:5px;border-radius:3px;margin-bottom:4px'>"
-            f"<div style='width:{pct:.0f}%;background:{col};height:5px;border-radius:3px'></div>"
-            f"</div>",
+            f"<div style='background:{track};height:4px;border-radius:2px;"
+            f"margin-bottom:5px;overflow:hidden'>"
+            f"<div style='width:{pct:.0f}%;background:{col};height:4px;"
+            f"border-radius:2px'></div></div>",
             unsafe_allow_html=True,
         )
 
@@ -772,26 +1059,62 @@ def _render_favorite_card(ticker: str, payload: dict | None) -> None:
     _bar("Fund",  fund_s)
     _bar("Sent",  sent_s)
 
-    # Price + target line
-    price_str = f"${current:.2f}" if isinstance(current, (int, float)) else "—"
-    st.markdown(
-        f"<div style='font-size:.78rem;color:#bbb;margin-top:4px'>"
-        f"<b style='color:#eee'>{price_str}</b> · Target: {target}</div>",
-        unsafe_allow_html=True,
-    )
+    if target and target != "—":
+        st.markdown(
+            f"<div style='font-size:.72rem;color:{muted};margin-top:2px'>"
+            f"Target: {html.escape(str(target))}</div>",
+            unsafe_allow_html=True,
+        )
+
+    # Two-sentence read on where the stock actually stands. The scores say
+    # how good it is; this says why.
+    thesis = _two_sentence_summary(final.get("analyst_thesis") or "")
+    if thesis:
+        st.markdown(
+            f"<div style='margin-top:8px;padding-top:7px;"
+            f"border-top:1px solid {track};font-size:.75rem;line-height:1.45;"
+            f"color:{ink};opacity:.86'>{html.escape(thesis)}</div>",
+            unsafe_allow_html=True,
+        )
 
     if age_str:
         st.caption(f"⏱ {age_str}")
 
 
+@st.cache_data(ttl=120, show_spinner=False)
+def _grid_payloads(tickers: tuple[str, ...]) -> dict:
+    """
+    Every card's analysis in one query, cached across reruns.
+
+    Streamlit re-executes the whole script on every click, so anything
+    read here is re-read on every interaction. This used to be one
+    load_analysis per card: 23 sequential round trips to a remote
+    database, ~63 seconds, on every single click.
+
+    Takes a tuple because cache keys must be hashable. Cleared explicitly
+    after a scan writes new results — see _run_analyses_for_grid.
+    """
+    from analysis_store import load_analyses
+    return load_analyses(list(tickers))
+
+
 def _render_favorites_grid(fav_tickers: list[str]) -> None:
     """Lay out the favorites as a responsive 3-column grid of cards."""
-    from analysis_store import load_analysis
-
     st.markdown("### 📊 Favorites — Analysis Grid")
     if not fav_tickers:
         st.info("No favorites yet. Add some tickers from the main analyzer.")
         return
+
+    payloads = _grid_payloads(tuple(fav_tickers))
+
+    # Same ordering as the web grid: latest-analysed first, alphabetical
+    # within a batch, never-analysed last.
+    fav_tickers = sorted(fav_tickers)
+    fav_tickers = sorted(
+        fav_tickers,
+        key=lambda t: (payloads.get(t) or {}).get("analysis_date") or "",
+        reverse=True,
+    )
 
     cols_per_row = 3
     for row_start in range(0, len(fav_tickers), cols_per_row):
@@ -800,7 +1123,7 @@ def _render_favorites_grid(fav_tickers: list[str]) -> None:
         for col, tkr in zip(cols, row):
             with col:
                 with st.container(border=True):
-                    payload = load_analysis(tkr)
+                    payload = payloads.get(tkr)
                     # Inject any per-ticker analysis error captured during the run.
                     err_map = st.session_state.get("fav_grid_errors", {}) or {}
                     if tkr in err_map and not payload:
@@ -852,6 +1175,7 @@ def _run_analyses_for_grid(fav_tickers: list[str], provider: str, model: str) ->
                 run_analysis_cached(
                     tkr, provider, model,
                     progress_callback=_cb,
+                    base_url=st.session_state.get("last_used_base_url"),
                 )
                 st.write(f"✅ {tkr} done")
             except Exception as e:
@@ -867,7 +1191,135 @@ def _run_analyses_for_grid(fav_tickers: list[str], provider: str, model: str) ->
             state="complete",
         )
 
+    # New analyses were just written — the cached payloads are stale.
+    _grid_payloads.clear()
     st.session_state["fav_grid_errors"] = errors
+
+
+# ── Model picker with live status ─────────────────────────────────
+#
+# One list for both apps lives in services/model_catalog.py; the dots
+# come from a cached check against the provider with the key a run would
+# actually use. A missing or rejected key gets a key box right here
+# instead of a trip to the sidebar.
+_PROVIDER_KEY = {
+    "groq": ("groq_key", _DEPLOYER_GROQ_KEY, "Groq", "https://console.groq.com/keys", "gsk_..."),
+    "gemini": ("gemini_key", _DEPLOYER_GEMINI_KEY, "Gemini", "https://aistudio.google.com/apikey", "AIza..."),
+    "api": ("anthropic_key", _DEPLOYER_ANTHROPIC_KEY, "Anthropic",
+            "https://console.anthropic.com/settings/keys", "sk-ant-..."),
+}
+
+
+def _inline_key_form(provider: str, rejected: str = "") -> None:
+    """Key box + Save & check, for a provider that has no usable key."""
+    from services import model_catalog as mc
+
+    field, _dep, label, url, ph = _PROVIDER_KEY[provider]
+    if rejected:
+        st.error(rejected, icon="🔑")
+    typed = st.text_input(
+        f"**{label} API key**", type="password", placeholder=ph,
+        key=f"inline_key_{provider}",
+        help=f"Get one at {url}. Checked with {label} before saving, at no cost.",
+    )
+    if st.button("Save & check", key=f"inline_key_save_{provider}",
+                 disabled=not typed.strip(), use_container_width=True):
+        key = typed.strip()
+        mc.forget(provider, key)
+        live, err = mc.live_models(provider, key)
+        if err.startswith("rejected:"):
+            st.error(err.removeprefix("rejected: ") + " Check you copied the whole key.")
+            return
+        if live is None:
+            st.warning(err or "Could not reach the provider to check the key.")
+            return
+        saved = dict(_api_keys_for(_USER_ID))
+        saved[field] = key
+        try:
+            auth_db.set_api_keys(_USER_ID, **saved)
+        except ValueError as e:
+            st.error(str(e))
+            return
+        _invalidate_account()
+        _apply_user_keys(_USER_ID)
+        st.rerun()
+    st.caption(f"[Get a key ↗]({url})")
+
+
+def _claude_balance() -> None:
+    """Credit left on the Anthropic account, counted down from what the user typed."""
+    from cost_tracker import balance_left
+
+    b = balance_left(_USER_ID)
+    if b and b["left"] is not None:
+        st.metric(
+            "Credit left", f"~${b['left']:,.2f}",
+            help=(f"${b['set']:,.2f} entered {b['set_at'][:10]}, minus "
+                  f"${b['spent']:,.2f} of Claude runs recorded since. Spend with "
+                  "this key outside the app is not counted."),
+        )
+        if b["left"] <= 0:
+            st.error("Probably out of credit — top up, then update the balance.")
+    with st.popover("Update balance" if b else "💳 Track credit left", use_container_width=True):
+        st.caption(
+            "Anthropic does not let an API key read its balance. Copy it from "
+            "[console billing ↗](https://console.anthropic.com/settings/billing) — "
+            "each Claude run here is then subtracted."
+        )
+        amt = st.number_input("Balance now ($)", min_value=0.0, step=1.0,
+                              value=float(b["left"]) if b and b["left"] is not None else 0.0,
+                              format="%.2f", key="claude_balance_input")
+        c1, c2 = st.columns(2)
+        if c1.button("Save", key="claude_balance_save", use_container_width=True):
+            auth_db.set_anthropic_balance(_USER_ID, amt)
+            st.rerun()
+        if b and c2.button("Stop tracking", key="claude_balance_clear", use_container_width=True):
+            auth_db.set_anthropic_balance(_USER_ID, None)
+            st.rerun()
+
+
+def _status_model_picker(provider: str, title: str) -> str | None:
+    """Selectbox with a status dot per model; None when there is no usable key."""
+    from services import model_catalog as mc
+
+    field, deployer, label, _url, _ph = _PROVIDER_KEY[provider]
+    key = _api_keys_for(_USER_ID)[field] or deployer
+    info = mc.statuses_for({provider: key})[provider]
+    if info["key_state"] in ("missing", "rejected"):
+        _inline_key_form(
+            provider,
+            rejected=(f"{label} rejected the saved key — paste a new one."
+                      if info["key_state"] == "rejected" else ""),
+        )
+        return None
+
+    models = info["models"]
+    by_id = {m["id"]: m for m in models}
+    usable = [m["id"] for m in models if m["status"] not in ("unavailable", "nokey")]
+    if provider == "api":
+        # Both run on every analysis — show their health, nothing to choose.
+        st.markdown(f"**{title}**")
+        roles = {"claude-opus-5-5": "synthesis", "claude-sonnet-5-5": "agents"}
+        for m in models:
+            st.caption(f"{mc.DOT[m['status']]} `{m['id']}` · {roles.get(m['id'], '')}"
+                       + (f" — {m['detail']}" if m["status"] != "available" else ""))
+        return None
+    choice = st.selectbox(
+        f"**{title}**",
+        options=[m["id"] for m in models],
+        index=[m["id"] for m in models].index(usable[0]) if usable else 0,
+        format_func=lambda i: f"{mc.DOT[by_id[i]['status']]} {i}",
+        help="🟢 ready · 🟡 deprecated · 🔴 unavailable · ⚪ not checked",
+        key=f"model_pick_{provider}",
+    )
+    picked = by_id[choice]
+    if picked["status"] == "unavailable":
+        st.error(picked["detail"], icon="🔴")
+    elif picked["status"] == "deprecated":
+        st.warning(picked["detail"], icon="🟡")
+    elif picked["status"] == "unknown":
+        st.caption(f"⚪ {picked['detail']}")
+    return choice
 
 
 # ── Gate: if the grid is requested, render it and skip the rest ───
@@ -878,7 +1330,7 @@ if st.session_state.get("show_favorites_grid"):
     _grid_provider = st.session_state.get("last_used_provider") or "groq"
     _grid_model = (
         st.session_state.get("last_used_model")
-        or ("llama-3.1-8b-instant" if _grid_provider == "groq" else "llama3.2")
+        or ("openai/gpt-oss-20b" if _grid_provider == "groq" else "llama3.2")
     )
     if st.session_state.pop("fav_grid_run_pending", False):
         _run_analyses_for_grid(_favs, provider=_grid_provider, model=_grid_model)
@@ -911,20 +1363,26 @@ with col1:
 with col2:
     provider_choice = st.radio(
         "**LLM Provider**",
-        ["🟡 Groq API (free)", "🔵 Anthropic API (paid)", "🟢 Local Ollama (free)"],
+        [
+            "🟡 Groq API (free)",
+            "🟣 Gemini API (free)",
+            "🔵 Anthropic API (paid)",
+            "🟠 Local server (free)",
+            "🟢 Local Ollama (free)",
+        ],
         horizontal=True,
         help=(
-            "Groq: FREE, built-in, no key needed  |  "
-            "Anthropic: highest quality, requires your own API key  |  "
-            "Ollama: free local, requires Ollama installed and running"
+            "Groq / Gemini: free tiers, need a key  |  "
+            "Anthropic: highest quality, paid  |  "
+            "Local server: any OpenAI-compatible app you run yourself "
+            "(Bionic, LM Studio, llama.cpp)  |  "
+            "Ollama: free local, requires Ollama running"
         ),
     )
-    if provider_choice.startswith("🟡"):
-        provider = "groq"
-    elif provider_choice.startswith("🔵"):
-        provider = "api"
-    else:
-        provider = "ollama"
+    provider = {
+        "🟡": "groq", "🟣": "gemini", "🔵": "api",
+        "🟠": "local", "🟢": "ollama",
+    }[provider_choice[0]]
 
 with col3:
     if provider == "ollama":
@@ -943,22 +1401,58 @@ with col3:
                 value="llama3.2",
                 help="Start Ollama and pull a model: ollama pull llama3.2",
             )
-    elif provider == "groq":
-        ollama_model = st.selectbox(
-            "**Groq Model**",
-            options=[
-                "llama-3.1-8b-instant",
-                "llama-3.3-70b-versatile",
-                "meta-llama/llama-4-maverick-17b-128e-instruct",
-                "qwen/qwen3-32b",
-            ],
-            help=(
-                "llama-3.1-8b-instant = fast & reliable on free tier (recommended)  ·  "
-                "llama-3.3-70b-versatile = better reasoning but hits 6K tok/min rate limit "
-                "with 3 parallel agents — runs may stall  ·  "
-                "llama-4-maverick = latest Llama 4"
-            ),
+    elif provider == "local":
+        # Endpoint and model are stored on the account, so the same
+        # settings are used here and in the web app.
+        _local = _local_llm_for(_USER_ID)
+        local_url = st.text_input(
+            "**Endpoint**",
+            value=_local["base_url"] or "http://localhost:1234/v1",
+            help="Your server's OpenAI-compatible URL, including /v1",
+            key="local_llm_url",
         )
+        # Ask the server what it has loaded rather than making the user
+        # type an id that has to match its spelling exactly. Falls back
+        # to a free-text box when the endpoint cannot be read, so a
+        # sleeping server never locks the model out of reach.
+        _detected = _local_models_for((local_url or "").strip())
+        if _detected:
+            _saved = _local["model"]
+            ollama_model = st.selectbox(
+                "**Model**",
+                options=_detected,
+                index=_detected.index(_saved) if _saved in _detected else 0,
+                help="Models your server reports at /v1/models",
+                key="local_llm_model_pick",
+            )
+        else:
+            ollama_model = st.text_input(
+                "**Model**",
+                value=_local["model"] or "qwen3.5",
+                help=(
+                    "The server did not answer, so this is not checked — "
+                    "type the id exactly as it reports it at /v1/models"
+                ),
+                key="local_llm_model",
+            )
+        if (local_url or "").strip() != (_local["base_url"] or "") or \
+           (ollama_model or "").strip() != (_local["model"] or ""):
+            try:
+                auth_db.set_local_llm(_USER_ID, local_url, ollama_model)
+                _invalidate_account()
+            except ValueError as e:
+                st.error(str(e))
+
+    elif provider == "gemini":
+        ollama_model = _status_model_picker("gemini", "Gemini Model") or "gemini-3.8-flash"
+
+    elif provider == "groq":
+        ollama_model = _status_model_picker("groq", "Groq Model") or "openai/gpt-oss-120b"
+
+    elif provider == "api":
+        _status_model_picker("api", "Claude models")
+        _claude_balance()
+        ollama_model = "llama3.2"   # unused: the Claude pipeline fixes its models
     else:
         ollama_model = "llama3.2"
 
@@ -966,6 +1460,9 @@ with col3:
 # (which fires before the picker on the next rerun) can use it.
 st.session_state["last_used_provider"] = provider
 st.session_state["last_used_model"] = ollama_model
+st.session_state["last_used_base_url"] = (
+    st.session_state.get("local_llm_url") if provider == "local" else None
+)
 
 # ── Action buttons ─────────────────────────────────────────────────
 # Detect saved reports for the current ticker so we can show the View button.
@@ -1002,23 +1499,31 @@ with col_fav:
             st.success(f"{ticker} added to favorites!")
             st.rerun()
 
-# ── If the ticker changed, clear any pinned cache view ────────────
-pinned = st.session_state.get("view_cache")
-if pinned and pinned.get("ticker") != ticker:
-    st.session_state.pop("view_cache", None)
-    pinned = None
+# ── The report on screen, remembered PER TICKER ───────────────────
+#
+# This used to be a single slot that was emptied whenever the ticker
+# changed, so analysing one ticker and clicking another threw the result
+# away. Keyed by ticker, each one keeps its own last view and switching
+# back brings it straight up.
+_views: dict = st.session_state.setdefault("view_by_ticker", {})
+pinned = _views.get(ticker)
 
-# ── "View latest" button pressed — pin it in session state ────────
+# ── "View latest" button pressed — pin it for this ticker ─────────
 if view_clicked and latest_path:
-    st.session_state["view_cache"] = {
-        "ticker": ticker,
-        "date": latest_date,
-        "html_path": latest_path,
-    }
-    pinned = st.session_state["view_cache"]
+    pinned = {"ticker": ticker, "date": latest_date, "html_path": latest_path}
+    _views[ticker] = pinned
 
 # ── Show pinned cached report (persists across reruns) ────────────
 if pinned and not run_clicked:
+    if pinned.get("verdict"):
+        _icon = {"STRONG BUY": "🟢", "BUY": "🟩", "HOLD": "🟡",
+                 "SELL": "🟠", "STRONG SELL": "🔴"}.get(pinned["verdict"], "⚪")
+        st.success(
+            f"{_icon} **{pinned['verdict']}** &nbsp;|&nbsp; "
+            f"Score: **{pinned['composite_score']:.1f}/10** &nbsp;|&nbsp; "
+            f"Confidence: **{pinned['confidence_pct']:.0f}%** &nbsp;|&nbsp; "
+            f"Horizon: **{pinned['time_horizon']}**"
+        )
     st.info(
         f"📂 Showing saved analysis for **{pinned['ticker']}** "
         f"from **{pinned['date']}**. "
@@ -1035,7 +1540,7 @@ if pinned and not run_clicked:
         )
         if chosen_date != pinned["date"]:
             chosen_path = next(p for d, p in saved_reports if d == chosen_date)
-            st.session_state["view_cache"] = {
+            _views[ticker] = {
                 "ticker": ticker,
                 "date": chosen_date,
                 "html_path": chosen_path,
@@ -1233,8 +1738,9 @@ if run_clicked and ticker:
         )
         st.stop()
 
-    # Clear any pinned cache so the new result is shown cleanly.
-    st.session_state.pop("view_cache", None)
+    # A fresh run supersedes whatever was pinned for THIS ticker; other
+    # tickers' views are untouched.
+    st.session_state.setdefault("view_by_ticker", {}).pop(ticker, None)
 
     with st.status(f"Analyzing **{ticker}**...", expanded=True) as status:
         st.write("🔄 Running 3 agents (technical · fundamental · sentiment)...")
@@ -1263,6 +1769,7 @@ if run_clicked and ticker:
             report, html_path = run_analysis_cached(
                 ticker, provider, ollama_model,
                 progress_callback=_progress_cb,
+                base_url=st.session_state.get("last_used_base_url"),
             )
             # Capture per-run cost delta (only for paid Anthropic calls)
             _post_stats = _cost_tracker.get_session_stats()
@@ -1275,6 +1782,20 @@ if run_clicked and ticker:
             st.session_state["last_run_tokens"] = _run_tokens
             # Invalidate the 24h/total cache so it refreshes
             st.session_state.pop("cost_24h_cache", None)
+            # Remember it for this ticker. It was previously rendered only
+            # inside `if run_clicked:`, which is true for a single rerun, so
+            # any later click — including selecting another ticker — dropped
+            # the report you had just waited for.
+            if html_path:
+                st.session_state.setdefault("view_by_ticker", {})[ticker] = {
+                    "ticker": ticker,
+                    "date": datetime.now().strftime("%Y-%m-%d"),
+                    "html_path": html_path,
+                    "verdict": report.verdict,
+                    "composite_score": report.composite_score,
+                    "confidence_pct": report.confidence_pct,
+                    "time_horizon": report.time_horizon,
+                }
             status.update(label=f"✅ Analysis complete for **{ticker}**", state="complete")
         except ConnectionError as e:
             status.update(label="❌ Connection error", state="error")

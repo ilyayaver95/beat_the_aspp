@@ -13,9 +13,11 @@ HOW IT WORKS:
   4. Records are appended to data/usage_log.jsonl (one JSON per line).
   5. app.py reads session / 24h / total stats from the tracker singleton.
 
-PRICING (Claude API, USD per 1 million tokens, as of 2025):
-  claude-opus-4-6:    $15 input / $75 output / $18.75 cache-write / $1.50 cache-read
-  claude-sonnet-4-6:   $3 input / $15 output / $3.75  cache-write / $0.30 cache-read
+PRICING (Claude API, USD per 1 million tokens, as of Nov 2026):
+  claude-opus-5-5:     $4 input / $20 output / $5.00 cache-write / $0.20 cache-read
+  claude-sonnet-5-5:   $2 input / $10 output / $2.50 cache-write / $0.10 cache-read
+Cache writes are the 5-minute TTL (1.25x input). Older models stay in the
+table so historical usage rows keep pricing correctly.
 """
 
 import json
@@ -27,11 +29,32 @@ from typing import Optional
 
 # ── Pricing table (USD per 1M tokens) ─────────────────────────────────────
 _PRICING: dict[str, dict[str, float]] = {
+    "claude-opus-5-5": {
+        "input":        4.00,
+        "output":      20.00,
+        "cache_write":  5.00,
+        "cache_read":   0.20,
+    },
+    "claude-sonnet-5-5": {
+        "input":        2.00,
+        "output":      10.00,
+        "cache_write":  2.50,
+        "cache_read":   0.10,
+    },
+    "claude-haiku-5-5": {
+        "input":        0.10,
+        "output":       0.50,
+        "cache_write":  0.125,
+        "cache_read":   0.01,
+    },
+    # Previous generation — kept so historical usage rows price correctly.
+    # Opus 4.6 was listed here at $15/$75 (the Opus 4.1 rate), which
+    # overstated every past Opus run about 3x; corrected to $5/$25.
     "claude-opus-4-6": {
-        "input":       15.00,
-        "output":      75.00,
-        "cache_write": 18.75,
-        "cache_read":   1.50,
+        "input":        5.00,
+        "output":      25.00,
+        "cache_write":  6.25,
+        "cache_read":   0.50,
     },
     "claude-sonnet-4-6": {
         "input":        3.00,
@@ -40,14 +63,15 @@ _PRICING: dict[str, dict[str, float]] = {
         "cache_read":   0.30,
     },
     "claude-haiku-4-5-20251001": {
-        "input":        0.80,
-        "output":        4.00,
-        "cache_write":   1.00,
-        "cache_read":    0.08,
+        "input":        1.00,
+        "output":        5.00,
+        "cache_write":   1.25,
+        "cache_read":    0.10,
     },
 }
+_PRICING["claude-haiku-4-5"] = _PRICING["claude-haiku-4-5-20251001"]
 # Fallback — assume Opus pricing for unknown models (conservative / safe)
-_DEFAULT_RATES = _PRICING["claude-opus-4-6"]
+_DEFAULT_RATES = _PRICING["claude-opus-5-5"]
 
 # One ticker analysis = 3 agents + synthesis + JSON parse = 5 LLM calls.
 CALLS_PER_ANALYSIS = 5
@@ -78,8 +102,23 @@ def set_context(ticker: str, operation: str) -> None:
     _ctx.operation = operation
 
 
+def set_user(user_id: int | None) -> None:
+    """
+    Tag subsequent calls on this thread with the user who triggered them.
+
+    Thread-local rather than global because a Vercel function serves
+    several requests at once, and the three agents each run on their own
+    worker thread — a module-level value would mix users' spend together.
+    """
+    _ctx.user_id = user_id
+
+
 def _get_context() -> tuple[str, str]:
     return getattr(_ctx, "ticker", "unknown"), getattr(_ctx, "operation", "unknown")
+
+
+def _get_user() -> int | None:
+    return getattr(_ctx, "user_id", None)
 
 
 # ── Cost calculation ───────────────────────────────────────────────────────
@@ -167,7 +206,14 @@ class UsageTracker:
         self._s_cache_read: int = 0
         self._s_cost: float = 0.0
         self._s_calls: int = 0
-        os.makedirs("data", exist_ok=True)
+        # Read-only filesystem in a serverless function. The usage log
+        # is a local-dev convenience; losing it must never stop an
+        # analysis from running.
+        try:
+            os.makedirs("data", exist_ok=True)
+            self._can_write = True
+        except OSError:
+            self._can_write = False
 
     # ── Public: recording ──────────────────────────────────────────────
 
@@ -199,10 +245,17 @@ class UsageTracker:
             "cw":  cache_creation_tokens,
             "cr":  cache_read_tokens,
             "$":   cost,
+            "uid": _get_user(),
         }
+        _db_record(entry)
+
         with self._lock:
-            with open(USAGE_LOG_FILE, "a", encoding="utf-8") as f:
-                f.write(json.dumps(entry) + "\n")
+            if getattr(self, "_can_write", True):
+                try:
+                    with open(USAGE_LOG_FILE, "a", encoding="utf-8") as f:
+                        f.write(json.dumps(entry) + "\n")
+                except OSError:
+                    self._can_write = False
             self._s_input       += input_tokens
             self._s_output      += output_tokens
             self._s_cache_write += cache_creation_tokens
@@ -250,6 +303,19 @@ class UsageTracker:
     # ── Private helpers ────────────────────────────────────────────────
 
     def _load(self, since_ts: Optional[datetime] = None) -> list[dict]:
+        """
+        Usage records, newest-inclusive, in the JSONL record shape.
+
+        Reads the DATABASE first, so the Streamlit panel sees runs made
+        from the deployed app too — the JSONL file only ever holds what
+        this machine did, which made the local and web panels disagree.
+        The file remains the fallback for a local run with no
+        DATABASE_URL configured.
+        """
+        rows = _db_load(since_ts)
+        if rows is not None:
+            return rows
+
         if not os.path.exists(USAGE_LOG_FILE):
             return []
         records = []
@@ -383,7 +449,7 @@ class TrackedMessages:
             }]
         return kwargs
 
-    def parse(self, model: str = "claude-opus-4-6", **kwargs):
+    def parse(self, model: str = "claude-opus-5-5", **kwargs):
         kwargs = self._inject_cache_control(kwargs)
         result = self._real.parse(model=model, **kwargs)
         try:
@@ -403,7 +469,7 @@ class TrackedMessages:
             pass
         return result
 
-    def stream(self, model: str = "claude-opus-4-6", **kwargs):
+    def stream(self, model: str = "claude-opus-5-5", **kwargs):
         kwargs = self._inject_cache_control(kwargs)
         mgr = self._real.stream(model=model, **kwargs)
         return _TrackedStream(mgr, self._tracker, model)
@@ -411,3 +477,192 @@ class TrackedMessages:
     def __getattr__(self, name):
         """Forward .create() and any other methods to the real messages object."""
         return getattr(self._real, name)
+
+
+# ── Database-backed usage log ─────────────────────────────────────────────
+#
+# The JSONL file above is a local-dev convenience and is lost on Vercel,
+# where the filesystem is read-only and every invocation is fresh. These
+# helpers mirror each record into Postgres so the cost panel works in the
+# deployed app too. Failures here never interrupt an analysis: losing an
+# accounting row must not cost the user their run.
+
+def _db_record(entry: dict) -> None:
+    try:
+        from sqlalchemy import text as _t
+        from db import get_engine
+
+        eng = get_engine()
+        with eng.begin() as conn:
+            conn.execute(_t(
+                "CREATE TABLE IF NOT EXISTS usage_log ("
+                "  id SERIAL PRIMARY KEY,"
+                "  user_id INTEGER,"
+                "  ts TIMESTAMPTZ NOT NULL,"
+                "  ticker VARCHAR(16),"
+                "  operation VARCHAR(64),"
+                "  model VARCHAR(96),"
+                "  input_tokens INTEGER, output_tokens INTEGER,"
+                "  cache_write INTEGER, cache_read INTEGER,"
+                "  cost DOUBLE PRECISION)"
+            ) if eng.dialect.name == "postgresql" else _t(
+                "CREATE TABLE IF NOT EXISTS usage_log ("
+                "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "  user_id INTEGER,"
+                "  ts TIMESTAMP NOT NULL,"
+                "  ticker VARCHAR(16),"
+                "  operation VARCHAR(64),"
+                "  model VARCHAR(96),"
+                "  input_tokens INTEGER, output_tokens INTEGER,"
+                "  cache_write INTEGER, cache_read INTEGER,"
+                "  cost DOUBLE PRECISION)"
+            ))
+            conn.execute(_t(
+                "INSERT INTO usage_log "
+                "(user_id, ts, ticker, operation, model, input_tokens,"
+                " output_tokens, cache_write, cache_read, cost) "
+                "VALUES (:u,:ts,:tk,:op,:m,:i,:o,:cw,:cr,:c)"
+            ), {
+                "u": entry.get("uid"),
+                "ts": datetime.fromisoformat(entry["ts"]),
+                "tk": entry.get("tkr"), "op": entry.get("op"),
+                "m": entry.get("mdl"), "i": entry.get("in"),
+                "o": entry.get("out"), "cw": entry.get("cw"),
+                "cr": entry.get("cr"), "c": entry.get("$"),
+            })
+    except Exception:
+        pass
+
+
+def db_stats(user_id: int | None = None) -> dict:
+    """
+    Spend and token totals from the database.
+
+    Returns {"day": {...}, "month": {...}, "total": {...}, "by_model": [...]}
+    scoped to one user, or across everyone when user_id is None.
+    """
+    from sqlalchemy import text as _t
+    from db import get_engine
+
+    def _row(where: str, params: dict) -> dict:
+        sql = (
+            "SELECT COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),"
+            "       COALESCE(SUM(cache_write),0), COALESCE(SUM(cache_read),0),"
+            "       COALESCE(SUM(cost),0), COUNT(*) FROM usage_log " + where
+        )
+        with get_engine().begin() as conn:
+            r = conn.execute(_t(sql), params).first()
+        return {
+            "input": int(r[0]), "output": int(r[1]),
+            "cache_write": int(r[2]), "cache_read": int(r[3]),
+            "cost": float(r[4]), "calls": int(r[5]),
+        }
+
+    try:
+        now = datetime.now(timezone.utc)
+        scope = "WHERE user_id = :u" if user_id is not None else "WHERE 1=1"
+        base = {"u": user_id} if user_id is not None else {}
+
+        day = _row(f"{scope} AND ts > :since", {**base, "since": now - timedelta(days=1)})
+        month = _row(f"{scope} AND ts > :since", {**base, "since": now - timedelta(days=30)})
+        total = _row(scope, base)
+
+        with get_engine().begin() as conn:
+            rows = conn.execute(_t(
+                "SELECT model, COUNT(*), COALESCE(SUM(cost),0) FROM usage_log "
+                + scope + " GROUP BY model ORDER BY 3 DESC"
+            ), base).all()
+        by_model = [
+            {"model": r[0] or "unknown", "calls": int(r[1]), "cost": float(r[2])}
+            for r in rows
+        ]
+        return {"day": day, "month": month, "total": total, "by_model": by_model}
+    except Exception:
+        empty = {"input": 0, "output": 0, "cache_write": 0, "cache_read": 0,
+                 "cost": 0.0, "calls": 0}
+        return {"day": empty, "month": dict(empty), "total": dict(empty),
+                "by_model": []}
+
+
+def db_spend_since(user_id: int, since: datetime) -> float | None:
+    """
+    Claude spend recorded for one user since a moment. None if unreadable.
+
+    Only Anthropic calls are metered (see TrackedMessages), which is
+    exactly what a Claude credit balance is spent on.
+    """
+    try:
+        from sqlalchemy import text as _t
+        from db import get_engine
+
+        with get_engine().begin() as conn:
+            r = conn.execute(_t(
+                "SELECT COALESCE(SUM(cost),0) FROM usage_log "
+                "WHERE user_id = :u AND ts >= :since"
+            ), {"u": user_id, "since": since}).first()
+        return float(r[0])
+    except Exception:
+        return None
+
+
+def balance_left(user_id: int) -> dict | None:
+    """
+    The user's Claude balance, counted down by recorded spend.
+
+    {"set": 20.0, "set_at": "...", "spent": 2.58, "left": 17.42}, or None
+    when no balance has been entered. An estimate: spend made with the
+    same key outside this app is invisible here.
+    """
+    import auth_db
+
+    b = auth_db.get_anthropic_balance(user_id)
+    if b["amount"] is None or not b["set_at"]:
+        return None
+    since = datetime.fromisoformat(b["set_at"])
+    spent = db_spend_since(user_id, since)
+    return {
+        "set": round(b["amount"], 2),
+        "set_at": b["set_at"],
+        "spent": None if spent is None else round(spent, 4),
+        "left": None if spent is None else round(b["amount"] - spent, 2),
+    }
+
+
+def _db_load(since_ts: "datetime | None" = None) -> "list[dict] | None":
+    """
+    Usage rows from Postgres in the same shape as the JSONL records, so
+    _aggregate and _avg_per_analysis work unchanged.
+
+    Returns None — not [] — when the table cannot be read, so the caller
+    can tell "no database" from "database with nothing in it" and fall
+    back to the file only in the first case.
+
+    Deliberately not user-scoped: the JSONL file never was either, and
+    the person reading this panel is the one paying the bill.
+    """
+    try:
+        from sqlalchemy import text as _t
+        from db import get_engine
+
+        sql = ("SELECT ts, ticker, operation, model, input_tokens, output_tokens,"
+               "       cache_write, cache_read, cost FROM usage_log")
+        params = {}
+        if since_ts is not None:
+            sql += " WHERE ts > :since"
+            params["since"] = since_ts
+
+        with get_engine().begin() as conn:
+            rows = conn.execute(_t(sql), params).all()
+    except Exception:
+        return None
+
+    out = []
+    for ts, tkr, op, mdl, i, o, cw, cr, cost in rows:
+        out.append({
+            "ts": ts.isoformat() if hasattr(ts, "isoformat") else str(ts),
+            "tkr": tkr or "", "op": op or "", "mdl": mdl or "",
+            "in": int(i or 0), "out": int(o or 0),
+            "cw": int(cw or 0), "cr": int(cr or 0),
+            "$": float(cost or 0.0),
+        })
+    return out

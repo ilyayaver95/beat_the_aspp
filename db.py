@@ -89,10 +89,32 @@ def is_postgres() -> bool:
 metadata = MetaData()
 
 
-def init_all() -> None:
-    """Create any missing tables on the configured engine."""
-    # Importing the modules registers their tables on `metadata`.
-    import auth_db        # noqa: F401
-    import portfolio_db   # noqa: F401
-    import portfolio_baseline_db  # noqa: F401
-    metadata.create_all(get_engine())
+_ALL_READY = False
+_ALL_LOCK = threading.Lock()
+
+
+def init_all(force: bool = False) -> None:
+    """
+    Create any missing tables on the configured engine, once per process.
+
+    create_all issues a round trip per table to check existence, which
+    measured 1.7s against the remote database. auth.py calls this on every
+    Streamlit run — and Streamlit re-runs the whole script on every click —
+    so it was 1.7s of latency per interaction to re-confirm a schema that
+    cannot change while the process is alive.
+
+    force=True re-runs it, for a migration script pointing at a fresh
+    database inside a long-lived process.
+    """
+    global _ALL_READY
+    if _ALL_READY and not force:
+        return
+    with _ALL_LOCK:
+        if _ALL_READY and not force:
+            return
+        # Importing the modules registers their tables on `metadata`.
+        import auth_db        # noqa: F401
+        import portfolio_db   # noqa: F401
+        import portfolio_baseline_db  # noqa: F401
+        metadata.create_all(get_engine())
+        _ALL_READY = True

@@ -59,7 +59,7 @@ def run_technical_agent(
     print(f"  [technical_agent] Calling Claude for {ticker} technical analysis...")
 
     response = client.messages.parse(
-        model="claude-sonnet-4-6",
+        model="claude-sonnet-5-5",
         max_tokens=1024,
         system=system_prompt,
         messages=[{"role": "user", "content": user_prompt}],

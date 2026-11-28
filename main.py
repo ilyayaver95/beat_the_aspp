@@ -130,7 +130,7 @@ Examples:
         model_display = f"Ollama / {args.ollama_model}"
         provider_note = "[yellow]Free local model[/yellow]"
     else:
-        model_display = "claude-opus-4-6"
+        model_display = "claude-opus-5-5"
         provider_note = "[cyan]Anthropic API[/cyan]"
 
     console.print(Panel.fit(
@@ -174,7 +174,7 @@ Examples:
     _print_summary(report, model_display)
 
 
-def _print_summary(report: FinalReport, model_display: str = "claude-opus-4-6"):
+def _print_summary(report: FinalReport, model_display: str = "claude-opus-5-5"):
     """
     Print a formatted summary table of the final report using Rich.
 

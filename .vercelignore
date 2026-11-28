@@ -1,0 +1,44 @@
+# Keep the deployment (and the Python function bundle) small.
+#
+# vercel.json sets includeFiles "**/*.py" so api/index.py can import the
+# repo-root modules — db.py, auth_db.py, portfolio_baseline_db.py and
+# services/. Without the exclusions below that glob would also sweep in
+# every .py file under .venv, which is 534 MB.
+
+.venv/
+venv/
+env/
+__pycache__/
+*.pyc
+
+# Secrets. These must come from Vercel's own env store, never the
+# bundle. Uploading .env also broke production once: it carried
+# PY_API_BASE_URL=http://127.0.0.1:8010, so the deployed app tried to
+# reach a uvicorn on localhost and every page 500'd with ECONNREFUSED.
+.env
+.env.*
+
+# Local-only data. The cloud reads Neon; nothing here should ship.
+data/
+reports/
+
+# Streamlit UI — replaced by the Next.js app, still used locally.
+app.py
+pages/
+auth.py
+trade_chart.py
+.streamlit/
+
+# Dev tooling and docs
+.devcontainer/
+.idea/
+.claude/
+# Streamlit drops a symlink here pointing into .venv, which is excluded
+# above — the dangling link made every build log an ENOENT.
+.agents/
+scripts/
+*.md
+test_chart*.html
+
+node_modules/
+.next/

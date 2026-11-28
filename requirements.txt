@@ -1,52 +1,74 @@
 # ============================================================
-# Beat the ASPP — Python Dependencies
+# Beat the ASPP — Python Dependencies (API / Vercel functions)
 # ============================================================
-# Install with:  pip install -r requirements.txt
+# Versions are PINNED to the set verified working on 2026-08-04.
+# The previous open ranges let a fresh install pull whatever was
+# current, so a Vercel build could differ from what runs locally.
+# Bump deliberately, never implicitly.
 #
-# Python 3.11+ recommended
+# This file is what Vercel installs for the Python functions. It
+# deliberately EXCLUDES streamlit and plotly (and their pyarrow /
+# pydeck / altair baggage, ~220 MB) — those are local-UI only.
+#
+# Local dev (adds Streamlit + plotly):
+#     pip install -r requirements-streamlit.txt
+#
+# Python 3.11+ required
 # ============================================================
 
-# --- LLM Providers ---
-anthropic>=0.40.0          # Anthropic Claude API (--llm api, paid)
-groq>=0.9.0                # Groq cloud API (--llm groq, FREE — sign up at console.groq.com)
-# Ollama (--llm ollama) is FREE and uses no extra packages.
-# Install Ollama separately: https://ollama.ai
-# Then: ollama pull llama3.2  →  python main.py --ticker AAPL --llm ollama
+# --- Web API ---
+fastapi==0.141.1           # ASGI app exposed as a Vercel Python function
 
-# --- Market & Financial Data ---
-yfinance>=0.2.40           # Yahoo Finance: OHLCV candles, financials, news
-pandas>=2.1.0              # Core data manipulation
-numpy>=1.26.0              # Numerical operations
-
-# --- Technical Analysis ---
-ta>=0.11.0                 # Technical indicators (MAs, RSI, MACD — pure Python)
-
-# --- News & Web Scraping ---
-feedparser>=6.0.11         # Parse RSS feeds (Yahoo Finance, Reuters, YouTube channel uploads)
-requests>=2.32.0           # HTTP requests
-beautifulsoup4>=4.12.0     # HTML parsing for news scraping
-lxml>=5.2.0                # Fast HTML/XML parser (used by BeautifulSoup)
-youtube-transcript-api>=0.6.2  # Fetch transcripts for YouTube videos (Micha.Stocks summarizer)
-
-# --- Data Validation & Models ---
-pydantic>=2.7.0            # Structured data models for agent outputs
-
-# --- Environment & Config ---
-python-dotenv>=1.0.0       # Load .env file for API keys
-truststore>=0.10.0         # Use OS trust store for SSL (corporate-firewall safe)
-
-# --- Charts & HTML Report ---
-plotly>=5.20.0             # Interactive candlestick chart embedded in HTML report
-
-# --- Optional: Rich output in terminal ---
-rich>=13.7.0               # Pretty terminal output (tables, panels, colors)
-
-# --- Web UI ---
-streamlit>=1.40.0          # Web app interface (run: streamlit run app.py)
+# --- Database (Neon Postgres in the cloud, SQLite locally) ---
+sqlalchemy==2.0.51         # Dialect-agnostic SQL layer — see db.py
+psycopg[binary]==3.3.4     # Postgres driver, used when DATABASE_URL is set
 
 # --- Authentication ---
-bcrypt>=4.0.0              # Password hashing for the login system
+bcrypt==5.0.0              # Password hashing; the hashes are also read by
+                           # bcryptjs in the Next.js Credentials provider
 
-# --- Database (Postgres on Streamlit Cloud, SQLite locally) ---
-sqlalchemy>=2.0,<2.1       # Dialect-agnostic SQL layer
-psycopg[binary]>=3.1       # Postgres driver used when DATABASE_URL is set
+# --- LLM Providers ---
+anthropic==0.120.2         # Anthropic Claude API (--llm api, paid)
+groq==1.6.0                # Groq cloud API (--llm groq, free tier)
+openai==2.53.0             # Used ONLY for Google Gemini, through its
+                           # OpenAI-compatible endpoint — that reuses the
+                           # existing chat.completions adapter instead of
+                           # adding a second bespoke translation layer.
+# Ollama (--llm ollama) needs no package. Install separately: https://ollama.ai
+
+# --- Market & Financial Data ---
+yfinance==1.5.2            # Yahoo Finance: OHLCV candles, financials, news
+pandas==3.0.5              # Core data manipulation (also a yfinance dependency,
+                           # which is why even the portfolio API pulls it in)
+numpy==2.5.1               # Numerical operations
+
+# --- Charts (server-rendered report) ---
+plotly==6.9.0              # Candlestick chart inside the generated HTML
+                           # report. Formerly local-only, but the web app now
+                           # serves that exact report, so it must build here
+                           # too. ~63 MB; the function stays well under the
+                           # 500 MB limit.
+
+# --- Technical Analysis ---
+ta==0.11.0                 # Technical indicators (MAs, RSI, MACD — pure Python)
+
+# --- News & Web Scraping ---
+feedparser==6.0.13         # Parse RSS feeds (Yahoo Finance, Reuters, YouTube uploads)
+requests==2.34.2           # HTTP requests
+beautifulsoup4==4.15.0     # HTML parsing for news scraping
+lxml==6.1.1                # Fast HTML/XML parser (used by BeautifulSoup)
+youtube-transcript-api==1.2.4  # Transcripts for YouTube videos
+
+# --- Data Validation & Models ---
+pydantic==2.13.4           # Structured data models for agent outputs
+
+# --- Caching ---
+cachetools==6.2.1          # TTL cache for quotes. Replaces @st.cache_data in
+                           # shared services/ code so it runs outside Streamlit.
+
+# --- Environment & Config ---
+python-dotenv==1.2.2       # Load .env file for API keys
+truststore==0.10.4         # Use OS trust store for SSL (corporate-firewall safe)
+
+# --- Terminal output (CLI entrypoint: main.py) ---
+rich==15.0.0               # Pretty terminal output (tables, panels, colors)

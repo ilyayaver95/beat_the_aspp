@@ -1,0 +1,29 @@
+# ============================================================
+# Beat the ASPP — Local Streamlit dependencies
+# ============================================================
+# The Streamlit app stays alive after the Vercel migration and runs
+# against the SAME Neon database (db.py picks Postgres up from
+# DATABASE_URL), so both it and the web app show one dataset.
+#
+# Install locally with:
+#     pip install -r requirements-streamlit.txt
+#
+# Vercel installs requirements.txt instead, so none of the packages
+# below ever reach a serverless function bundle.
+# ============================================================
+
+-r requirements.txt
+
+# --- Local API dev server ---
+uvicorn==0.52.0            # Runs services/api_app.py locally on :8010.
+                           # Vercel serves the ASGI app itself, so this was
+                           # dead weight in a function bundle that sits right
+                           # at the 225 MB limit.
+
+# --- Web UI ---
+streamlit==1.60.0          # Local app interface (run: streamlit run app.py).
+                           # Pulls pyarrow (124 MB), pydeck, altair — the main
+                           # reason it is kept out of the API bundle.
+
+# plotly now lives in requirements.txt — the deployed API renders the same
+# HTML report the local app does, so it is no longer local-only.

@@ -54,7 +54,7 @@ def run_fundamental_agent(
     print(f"  [fundamental_agent] Calling Claude for {ticker} fundamental analysis...")
 
     response = client.messages.parse(
-        model="claude-sonnet-4-6",
+        model="claude-sonnet-5-5",
         max_tokens=4096,
         system=system_prompt,
         messages=[{"role": "user", "content": user_prompt}],

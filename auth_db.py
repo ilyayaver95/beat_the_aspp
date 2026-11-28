@@ -63,7 +63,41 @@ RESET_REQUEST_COOLDOWN = timedelta(seconds=60)
 
 def init_db() -> None:
     """Create users/favorites tables if missing."""
-    metadata.create_all(get_engine(), tables=[users, favorites])
+    eng = get_engine()
+    metadata.create_all(eng, tables=[users, favorites])
+
+    # Case-insensitive unique email, added here rather than on the Table
+    # because the column predates multi-user signup and create_all never
+    # alters an existing table.
+    #
+    # Partial: Google-only rows and the pre-multi-user account may have
+    # an empty email, and '' is not a duplicate of ''. The application
+    # check in register_user gives the friendly message; this is the
+    # backstop for a race between two simultaneous signups.
+    ddl = (
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_ci "
+        "ON users (lower(email)) WHERE email <> ''"
+    )
+    try:
+        with eng.begin() as conn:
+            conn.execute(text(ddl))
+    except Exception:
+        # Older engines without partial-index support still get the
+        # in-transaction check in register_user.
+        pass
+
+    # Bring-your-own API keys, added after the table shipped.
+    # create_all never alters an existing table, so add them explicitly.
+    # anthropic_balance / _set_at: the console balance the user typed in,
+    # and when — the app counts recorded spend down from it.
+    for col in ("anthropic_key", "groq_key", "gemini_key",
+                "local_base_url", "local_model",
+                "anthropic_balance", "anthropic_balance_set_at"):
+        try:
+            with eng.begin() as conn:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} TEXT"))
+        except Exception:
+            pass  # already there
 
 
 # ── Password hashing ──────────────────────────────────────────────
@@ -99,6 +133,29 @@ def _validate_password(password: str) -> None:
         raise ValueError("Password is too long.")
 
 
+def _validate_email(email: str) -> str:
+    """
+    Normalise and check an email address.
+
+    Required, not optional, because password recovery keys on it: an
+    account with no email can never be recovered. Lowercased so that
+    Alice@x.com and alice@x.com cannot become two accounts that both
+    claim the same reset codes.
+    """
+    email = (email or "").strip().lower()[:200]
+    if not email:
+        raise ValueError("An email address is required for password recovery.")
+    # Deliberately permissive — one @, something either side, a dot in
+    # the domain. Stricter patterns reject valid addresses far more often
+    # than they catch typos.
+    if email.count("@") != 1:
+        raise ValueError("That does not look like a valid email address.")
+    local, _, domain = email.partition("@")
+    if not local or "." not in domain or domain.startswith(".") or domain.endswith("."):
+        raise ValueError("That does not look like a valid email address.")
+    return email
+
+
 # ── User CRUD ─────────────────────────────────────────────────────
 
 def _row_to_dict(row) -> dict | None:
@@ -108,10 +165,16 @@ def _row_to_dict(row) -> dict | None:
 
 
 def register_user(username: str, password: str, email: str = "") -> dict:
-    """Create a new password-based user. Returns the user row as a dict."""
+    """
+    Create a new password-based user. Returns the user row as a dict.
+
+    Email is required and must be unused. Both checks run inside the
+    INSERT's transaction; the unique index from init_db() is the backstop
+    for two simultaneous signups racing past the SELECT.
+    """
     username = _normalize_username(username)
     _validate_password(password)
-    email = (email or "").strip().lower()[:200]
+    email = _validate_email(email)
     pw_hash = _hash_password(password)
     now = datetime.now(timezone.utc)
 
@@ -122,6 +185,13 @@ def register_user(username: str, password: str, email: str = "") -> dict:
         ).first()
         if existing:
             raise ValueError("That username is already taken.")
+
+        taken = conn.execute(
+            text("SELECT 1 FROM users WHERE lower(email) = :e AND email <> ''"),
+            {"e": email},
+        ).first()
+        if taken:
+            raise ValueError("An account already exists for that email address.")
 
         res = conn.execute(
             text(
@@ -167,6 +237,43 @@ def login_with_password(username: str, password: str) -> dict | None:
         )
         d["last_login"] = datetime.now(timezone.utc)
         return d
+
+
+def change_password(user_id: int, current_password: str, new_password: str) -> None:
+    """
+    Change a signed-in user's password.
+
+    Requires the current password even though the caller already holds a
+    session, so a borrowed or stolen session cannot lock the real owner
+    out of their own account.
+
+    Raises ValueError with a user-facing reason on any failure.
+    """
+    _validate_password(new_password)
+
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT password_hash FROM users WHERE id = :id"),
+            {"id": int(user_id)},
+        ).first()
+        if row is None:
+            raise ValueError("Account not found.")
+
+        stored = row[0]
+        if not stored:
+            # Google-only account: there is no current password to prove.
+            raise ValueError(
+                "This account signs in with Google and has no password to change."
+            )
+        if not _verify_password(current_password, stored):
+            raise ValueError("Your current password is incorrect.")
+        if _verify_password(new_password, stored):
+            raise ValueError("The new password must be different from the current one.")
+
+        conn.execute(
+            text("UPDATE users SET password_hash = :pw WHERE id = :id"),
+            {"pw": _hash_password(new_password), "id": int(user_id)},
+        )
 
 
 def upsert_google_user(google_sub: str, email: str = "", name: str = "") -> dict:
@@ -477,3 +584,147 @@ def get_telegram_credentials(user_id: int) -> tuple[str | None, str | None]:
         if not row:
             return None, None
         return row[0], row[1]
+
+
+# ── Bring-your-own API keys ───────────────────────────────────────
+#
+# Stored per user so a run bills the caller's own quota rather than the
+# server's. Held in plain text, exactly as the Telegram bot token above
+# already is — the database is the trust boundary here, so treat access
+# to it as access to these keys.
+
+
+def get_api_keys(user_id: int) -> dict:
+    """The user's own API keys. Empty strings when unset."""
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT anthropic_key, groq_key, gemini_key FROM users WHERE id = :id"),
+            {"id": int(user_id)},
+        ).first()
+    if row is None:
+        return {"anthropic_key": "", "groq_key": "", "gemini_key": ""}
+    return {
+        "anthropic_key": row[0] or "",
+        "groq_key": row[1] or "",
+        "gemini_key": row[2] or "",
+    }
+
+
+def set_api_keys(
+    user_id: int,
+    anthropic_key: str = "",
+    groq_key: str = "",
+    gemini_key: str = "",
+) -> None:
+    """
+    Save (or clear) the user's own API keys.
+
+    Only light shape checks: providers change their prefixes, and
+    rejecting a valid key is worse than letting the provider reject an
+    invalid one with its own message.
+    """
+    a = (anthropic_key or "").strip()
+    g = (groq_key or "").strip()
+    m = (gemini_key or "").strip()
+    if a and len(a) < 20:
+        raise ValueError("That does not look like an Anthropic API key.")
+    if g and len(g) < 20:
+        raise ValueError("That does not look like a Groq API key.")
+    if m and len(m) < 20:
+        raise ValueError("That does not look like a Gemini API key.")
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE users SET anthropic_key = :a, groq_key = :g, "
+                "gemini_key = :m WHERE id = :id"
+            ),
+            {"a": a or None, "g": g or None, "m": m or None, "id": int(user_id)},
+        )
+
+
+# ── Claude credit balance ─────────────────────────────────────────
+#
+# Anthropic offers no endpoint that tells a normal API key how much
+# prepaid credit is left, so the user types in what their console shows
+# and the app subtracts the Claude spend it records from then on. Stored
+# as text so the same columns work on SQLite and Postgres.
+
+
+def get_anthropic_balance(user_id: int) -> dict:
+    """{"amount": float | None, "set_at": ISO-8601 UTC string | ""}."""
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT anthropic_balance, anthropic_balance_set_at "
+                 "FROM users WHERE id = :id"),
+            {"id": int(user_id)},
+        ).first()
+    if row is None or row[0] in (None, ""):
+        return {"amount": None, "set_at": ""}
+    try:
+        amount = float(row[0])
+    except ValueError:
+        return {"amount": None, "set_at": ""}
+    return {"amount": amount, "set_at": row[1] or ""}
+
+
+def set_anthropic_balance(user_id: int, amount: float | None) -> None:
+    """Record the balance as of now; None clears it."""
+    if amount is not None:
+        amount = float(amount)
+        if not (0 <= amount <= 1_000_000):
+            raise ValueError("Enter the balance in dollars, e.g. 20 or 18.50.")
+    set_at = (
+        datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if amount is not None else None
+    )
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE users SET anthropic_balance = :b, "
+                 "anthropic_balance_set_at = :t WHERE id = :id"),
+            {"b": None if amount is None else f"{amount:.4f}",
+             "t": set_at, "id": int(user_id)},
+        )
+
+
+# ── Self-hosted model endpoint ────────────────────────────────────
+
+
+def get_local_llm(user_id: int) -> dict:
+    """The user's own OpenAI-compatible endpoint, if they set one."""
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT local_base_url, local_model FROM users WHERE id = :id"),
+            {"id": int(user_id)},
+        ).first()
+    if row is None:
+        return {"base_url": "", "model": ""}
+    return {"base_url": row[0] or "", "model": row[1] or ""}
+
+
+def set_local_llm(user_id: int, base_url: str = "", model: str = "") -> None:
+    """
+    Save (or clear) the endpoint.
+
+    Only http/https are accepted. This URL is fetched BY THE SERVER, so
+    an arbitrary scheme would let a signed-in user aim it at things the
+    server can reach — file://, or a cloud metadata service. That risk
+    does not disappear with this check; see the note in api_app.
+    """
+    url = (base_url or "").strip().rstrip("/")
+    model = (model or "").strip()[:96]
+
+    if url:
+        if not (url.startswith("http://") or url.startswith("https://")):
+            raise ValueError("The endpoint must start with http:// or https://")
+        if len(url) > 300:
+            raise ValueError("That endpoint URL is too long.")
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE users SET local_base_url = :u, local_model = :m "
+                "WHERE id = :id"
+            ),
+            {"u": url or None, "m": model or None, "id": int(user_id)},
+        )

@@ -44,6 +44,12 @@ def _classify_error(exc: Exception) -> str:
     return "error"
 
 
+# Providers whose free tier is metered per minute, where running the 3
+# agents concurrently reliably trips the limit. Anthropic (paid) and a
+# local server have no such ceiling and stay parallel.
+RATE_LIMITED_PROVIDERS = frozenset({"groq", "gemini"})
+
+
 def run_analysis(
     ticker: str,
     period: str = "1y",
@@ -53,6 +59,8 @@ def run_analysis(
     parallel_agents: bool | None = None,
     progress_callback=None,
     open_browser: bool = True,
+    api_key: str | None = None,
+    base_url: str | None = None,
 ) -> FinalReport:
     """
     Main orchestration function. Runs all 3 agents in parallel,
@@ -64,15 +72,18 @@ def run_analysis(
         stream_output:   If True, streams the synthesis to stdout in real-time
         llm_provider:    "api" (Anthropic Claude), "groq", or "ollama"
         llm_model:       Override model name for Ollama / Groq
-        parallel_agents: Run the 3 agents concurrently. Default: True for
-                         Anthropic/Ollama, False for Groq (free-tier rate
-                         limit is 6K out-tokens/min — 3 parallel agents
-                         blow past it and all return fallback data).
+        parallel_agents: Run the 3 agents concurrently. Default: False for
+                         providers whose free tier is metered per minute
+                         (see RATE_LIMITED_PROVIDERS), True otherwise —
+                         3 parallel agents blow past those limits and all
+                         three return fallback data.
 
     Returns:
         FinalReport — the complete analyst verdict
     """
-    client = create_llm_client(llm_provider, llm_model)
+    client = create_llm_client(
+        llm_provider, llm_model, api_key=api_key, base_url=base_url
+    )
 
     # Register progress callback for this thread so llm_client retries surface live.
     if progress_callback is not None:
@@ -85,15 +96,20 @@ def run_analysis(
             except Exception:
                 pass
 
-    # Groq free tier can't handle 3 parallel agents — go sequential by default.
+    # Free tiers metered per minute cannot take 3 concurrent agents: the
+    # three calls land in the same quota window and all three fail with the
+    # same rate-limit error. This rule used to name Groq alone; Gemini was
+    # added later with the same kind of limit and inherited the wrong
+    # default, which is why a Gemini scan lost all three agents at once.
     if parallel_agents is None:
-        parallel_agents = (llm_provider != "groq")
+        parallel_agents = llm_provider not in RATE_LIMITED_PROVIDERS
     max_workers = 3 if parallel_agents else 1
 
     print(f"\n{'='*60}")
     print(f"  ANALYZING: {ticker.upper()}")
     print(f"{'='*60}")
-    mode = "in parallel" if parallel_agents else "sequentially (Groq rate-limit safe)"
+    mode = ("in parallel" if parallel_agents
+            else "sequentially (free-tier rate-limit safe)")
     print(f"  Running 3 agents {mode}...\n")
     _emit("info", f"Running 3 agents {mode}")
 
@@ -102,10 +118,18 @@ def run_analysis(
     market_data = news_articles = None
 
     # Worker threads need the same progress callback so llm_client retries
-    # inside agent calls can also emit live events to the UI.
+    # inside agent calls can also emit live events to the UI — and the
+    # same cost-tracker user. set_user() is thread-local, so without this
+    # every agent call was logged with user_id NULL and "my costs" showed
+    # only the synthesis call: 19 of the first 20 real rows were
+    # unattributed.
+    import cost_tracker as _ct
+    _run_uid = _ct._get_user()
+
     def _worker_init():
         if progress_callback is not None:
             set_progress_callback(progress_callback)
+        _ct.set_user(_run_uid)
 
     with ThreadPoolExecutor(max_workers=max_workers, initializer=_worker_init) as executor:
         futures = {
@@ -153,6 +177,19 @@ def run_analysis(
         print(f"\n  [WARN] {warn_msg}")
         _emit("warn", warn_msg)
 
+    # When EVERY agent fell back there is no analysis left to synthesise —
+    # only three 5.0 placeholders. Continuing would spend one more API call
+    # to dress them up as a verdict and then write that verdict over the
+    # stored row. `analyses` is keyed by ticker alone and shared by every
+    # user, so a rate-limited scan would replace real analyses with
+    # fabricated neutral ones for everybody. Fail the ticker instead.
+    if len(failed_agents) == 3:
+        raise RuntimeError(
+            f"All three agents failed for {ticker}, so there is nothing to "
+            f"analyse — the previous stored analysis is left untouched. "
+            f"Check the agent errors above (commonly a provider rate limit)."
+        )
+
     # ── STEP 2: Synthesize into final report ──────────────────────────
     print(f"\n{'-'*60}")
     print(f"  SYNTHESIZING ANALYST REPORT...")
@@ -167,26 +204,60 @@ def run_analysis(
         stream=stream_output,
     )
 
-    # ── STEP 3: Save structured analysis for scanner ────────────────
+    # ── STEP 3: Render the report, then save it with the analysis ────
+    #
+    # Built before saving so the stored row carries the same markup a
+    # local run writes to reports/. Failure here must not lose the
+    # analysis itself, so it degrades to storing no HTML.
+    report_html = None
+    try:
+        from report_generator import build_html_report
+
+        report_html = build_html_report(
+            ticker=ticker,
+            tech_report=tech_report,
+            fund_report=fund_report,
+            sent_report=sent_report,
+            final_report=final_report,
+            market_data=market_data,
+            news_articles=news_articles,
+            model_name=client.get_model_name(),
+        )
+    except Exception as e:
+        print(f"\n  HTML report not rendered ({type(e).__name__}: {e})")
+
     from analysis_store import save_analysis
-    json_path = save_analysis(ticker, tech_report, fund_report, sent_report, final_report)
+    json_path = save_analysis(
+        ticker, tech_report, fund_report, sent_report, final_report,
+        report_html=report_html,
+    )
     print(f"\n  Analysis JSON saved: {json_path}")
 
-    # ── STEP 4: Generate HTML report ──────────────────────────────────
-    from report_generator import generate_html_report
-    html_path = generate_html_report(
-        ticker=ticker,
-        tech_report=tech_report,
-        fund_report=fund_report,
-        sent_report=sent_report,
-        final_report=final_report,
-        market_data=market_data,
-        news_articles=news_articles,
-        model_name=client.get_model_name(),
-        open_browser=open_browser,
-    )
-    if html_path:
-        print(f"\n  HTML report saved: {html_path}")
+    # ── STEP 4: Generate HTML report (optional) ───────────────────────
+    #
+    # The real output is the structured reports saved above; the HTML is
+    # a local convenience. It is skipped entirely in a Vercel function,
+    # where report_generator's plotly import is not installed (63 MB the
+    # API bundle does not need) and the filesystem is read-only anyway.
+    # Neither is a reason to fail an analysis that already succeeded.
+    if report_html:
+        try:
+            import os as _os
+            import webbrowser as _wb
+
+            _os.makedirs("reports", exist_ok=True)
+            _path = f"reports/{ticker}_{__import__('datetime').datetime.now():%Y-%m-%d}.html"
+            with open(_path, "w", encoding="utf-8") as f:
+                f.write(report_html)
+            _abs = _os.path.abspath(_path)
+            if open_browser:
+                _wb.open(f"file://{_abs}")
+            print(f"\n  HTML report saved: {_abs}")
+        except OSError:
+            # Read-only filesystem (a Vercel function). The report is
+            # already stored in the database, which is what the web app
+            # serves, so there is nothing to recover from here.
+            print("\n  HTML report kept in the database (read-only filesystem).")
 
     return final_report
 
@@ -225,7 +296,7 @@ def _synthesize(
 
         # Build kwargs — Anthropic-specific params only sent to Anthropic
         stream_kwargs = dict(
-            model="claude-opus-4-6",
+            model="claude-opus-5-5",
             max_tokens=8192,
             system=system_prompt,
             messages=[{"role": "user", "content": user_prompt}],
@@ -253,7 +324,7 @@ def _synthesize(
 
     else:
         parse_kwargs = dict(
-            model="claude-opus-4-6",
+            model="claude-opus-5-5",
             max_tokens=8192,
             system=system_prompt,
             messages=[{"role": "user", "content": user_prompt}],
@@ -330,12 +401,12 @@ def _parse_streamed_report(text, ticker, tech, fund, sent, composite, client) ->
     """
     Convert the streamed analyst narrative into a structured FinalReport.
 
-    Uses claude-sonnet-4-6 (not Opus) — this is pure JSON extraction from
+    Uses claude-sonnet-5-5 (not Opus) — this is pure JSON extraction from
     an already-written narrative. Sonnet handles it perfectly at ~5x lower cost.
     """
     set_context(ticker, "synthesis_parse")
     response = client.messages.parse(
-        model="claude-sonnet-4-6",
+        model="claude-sonnet-5-5",
         max_tokens=4096,
         system="""Extract a structured FinalReport JSON from the analyst narrative below.
 Derive all fields from the text. Return ONLY valid JSON matching the FinalReport schema.""",

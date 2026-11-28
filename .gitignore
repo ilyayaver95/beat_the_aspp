@@ -18,6 +18,19 @@ build/
 venv/
 env/
 
+# ── Streamlit-generated symlink into .venv ────────────────────────
+.agents/
+
+# ── Node / Next.js (the Vercel frontend) ──────────────────────────
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+.vercel/
+npm-debug.log*
+yarn-error.log*
+
 # ── IDE ───────────────────────────────────────────────────────────
 .idea/
 .vscode/
@@ -54,3 +67,5 @@ data/comparison_cache/
 data/favorites.json
 data/alert_state.json
 data/dev_emails/
+.vercel
+.env*

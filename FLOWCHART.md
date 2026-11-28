@@ -70,9 +70,9 @@
                              ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │                    SYNTHESIZER  (orchestrator.py)                   │
-│  Step A — WRITE: claude-opus-4-6 + adaptive thinking + effort:high  │
+│  Step A — WRITE: claude-opus-5-5 + adaptive thinking + effort:high  │
 │           streamed analyst narrative                                │
-│  Step B — EXTRACT: claude-sonnet-4-6 parses narrative → JSON        │
+│  Step B — EXTRACT: claude-sonnet-5-5 parses narrative → JSON        │
 │  Persona: Senior Equity Research Analyst                            │
 │  Weights: 35% Technical · 45% Fundamental · 20% Sentiment           │
 └──────────────────────────────┬──────────────────────────────────────┘

@@ -9,6 +9,8 @@ Streamlit Cloud and SQLite locally (single shared engine from db.py).
 
 from __future__ import annotations
 
+import threading
+
 from datetime import datetime, timezone
 
 from sqlalchemy import (
@@ -70,12 +72,30 @@ baseline_transfers = Table(
 )
 
 
+_READY = False
+_READY_LOCK = threading.Lock()
+
+
 def init_db() -> None:
-    metadata.create_all(
-        get_engine(),
-        tables=[baseline_meta, baseline_positions,
-                baseline_trades, baseline_transfers],
-    )
+    """
+    Create this module's tables, once per process.
+
+    pages/1_Portfolio.py calls this at module level, so it ran on every
+    page load and every rerun — ~1.1s of round trips to re-check tables
+    that already exist.
+    """
+    global _READY
+    if _READY:
+        return
+    with _READY_LOCK:
+        if _READY:
+            return
+        metadata.create_all(
+            get_engine(),
+            tables=[baseline_meta, baseline_positions,
+                    baseline_trades, baseline_transfers],
+        )
+        _READY = True
 
 
 # ── Meta (free_cash, as_of_date) ──────────────────────────────────
