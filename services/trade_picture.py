@@ -23,6 +23,13 @@ from datetime import date, datetime, timedelta
 import yfinance as yf
 from cachetools import TTLCache
 
+from services.splits import (  # noqa: F401 — re-exported for trade_chart
+    adjust_trades,
+    fetch_splits,
+    split_factor,
+    split_label,
+)
+
 # Days of context before the first trade and after the last one.
 PAD_BEFORE = 30
 PAD_AFTER = 5
@@ -83,97 +90,13 @@ def summarize(trades: list[dict]) -> dict:
     }
 
 
-_SPLIT_CACHE: TTLCache = TTLCache(maxsize=128, ttl=6 * 3600)
-
-
-def fetch_splits(ticker: str) -> list[tuple[date, float]]:
-    """
-    (ex-date, ratio) for every split Yahoo knows, oldest first.
-
-    The ratio is new shares per old share: 4.0 for a 4-for-1 forward
-    split, 0.1 for a 1-for-10 reverse split. Empty on any Yahoo trouble,
-    which leaves trades exactly as entered rather than guessing.
-    """
-    with _HIST_LOCK:
-        hit = _SPLIT_CACHE.get(ticker)
-    if hit is not None:
-        return hit
-    try:
-        s = yf.Ticker(ticker).splits
-        out = sorted(
-            (ts.date(), float(r))
-            for ts, r in zip(s.index, s.values)
-            if float(r) > 0 and float(r) != 1.0
-        )
-    except Exception:
-        return []
-    with _HIST_LOCK:
-        _SPLIT_CACHE[ticker] = out
-    return out
-
-
-def split_factor(when: date, splits: list[tuple[date, float]]) -> float:
-    """
-    How many of today's shares one share held on `when` became.
-
-    Only splits whose ex-date is AFTER the trade count: a fill on the
-    ex-date itself already traded at the post-split price.
-    """
-    f = 1.0
-    for d, ratio in splits:
-        if d > when:
-            f *= ratio
-    return f
-
-
 def split_adjust_trades(
     ticker: str, trades: list[dict], splits: list[tuple[date, float]] | None = None
 ) -> list[dict]:
-    """
-    Restate trades in today's share terms — the terms Yahoo's history is in.
-
-    Yahoo always back-adjusts closes for splits, but a trade is logged at
-    the price actually paid. Without this a buy made before a 10-for-1
-    split sits ten times above the line, squashes the y-axis, and a buy
-    before / sell after reads as a 90% loss. Price is divided and
-    quantity multiplied by the same factor, so cost is unchanged.
-
-    Returns copies; each adjusted one keeps its original numbers under
-    orig_price / orig_quantity and its factor under split_factor.
-    """
+    """Trades restated in today's share terms — see services/splits.py."""
     if splits is None:
         splits = fetch_splits(ticker.upper())
-    if not splits:
-        return list(trades)
-    out = []
-    for t in trades:
-        when = parse_date(t.get("trade_date"))
-        f = split_factor(when, splits) if when else 1.0
-        if f == 1.0:
-            out.append(t)
-            continue
-        try:
-            qty = float(t.get("quantity") or 0.0)
-            price = float(t.get("price_per_share") or 0.0)
-        except (TypeError, ValueError):
-            out.append(t)
-            continue
-        out.append({
-            **t,
-            "quantity": qty * f,
-            "price_per_share": price / f,
-            "orig_quantity": qty,
-            "orig_price": price,
-            "split_factor": f,
-        })
-    return out
-
-
-def split_label(ratio: float) -> str:
-    """'4:1' for a forward split, '1:10' for a reverse one."""
-    if ratio >= 1:
-        return f"{ratio:g}:1"
-    return f"1:{1 / ratio:g}"
+    return adjust_trades(trades, splits)
 
 
 def _fetch_history(ticker: str, start_iso: str, end_iso: str) -> list[dict]:

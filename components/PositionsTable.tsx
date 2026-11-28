@@ -16,6 +16,43 @@ import { QuoteButton } from "@/components/QuoteButton";
 import { currency, percent, pnlClass, pnlIcon, quantity } from "@/lib/format";
 import type { Position } from "@/lib/types";
 
+const shortDate = (d: string) =>
+  new Date(`${d}T00:00:00`).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+
+/**
+ * "8:1 split" pill. Prices from the market are post-split, so the row's
+ * shares and average cost are restated to match; the pill says so, and
+ * its title carries what was actually entered.
+ */
+function SplitBadge({ p }: { p: Position }) {
+  if (!p.splits?.length) return null;
+  const s = p.splits[p.splits.length - 1];
+  const entered = p.as_entered
+    ? ` You entered ${quantity(p.as_entered.qty)} shares @ ${currency(p.as_entered.avg_cost)} before the split.`
+    : "";
+  return (
+    <span
+      title={`${p.splits.map((x) => `${x.label} split on ${shortDate(x.d)}`).join(", ")}. Shares and average cost are shown in post-split terms so they match today's price; total cost is unchanged.${entered}`}
+      className="rounded-full bg-signal-wash px-1.5 py-0.5 text-micro font-medium text-signal"
+    >
+      {s.label} split
+    </span>
+  );
+}
+
+function AsEntered({ p }: { p: Position }) {
+  if (!p.as_entered) return null;
+  return (
+    <span className="tnum block text-micro text-faint">
+      was {quantity(p.as_entered.qty)} @ {currency(p.as_entered.avg_cost)}
+    </span>
+  );
+}
+
 function Row({ p }: { p: Position }) {
   const tone = pnlClass(p.total_pnl);
   return (
@@ -24,10 +61,12 @@ function Row({ p }: { p: Position }) {
         <p className="flex items-center gap-1 font-semibold text-ink">
           {p.ticker}
           <QuoteButton ticker={p.ticker} />
+          <SplitBadge p={p} />
         </p>
         <p className="tnum mt-0.5 text-caption text-faint">
           {quantity(p.current_qty)} @ {currency(p.avg_cost_basis)}
         </p>
+        <AsEntered p={p} />
       </div>
       <div className="shrink-0 text-right">
         <p className="tnum font-medium text-ink">
@@ -104,13 +143,24 @@ export function PositionsTable({
                   <span className="flex items-center gap-1">
                     {p.ticker}
                     <QuoteButton ticker={p.ticker} />
+                    <SplitBadge p={p} />
                   </span>
                 </td>
                 <td className="tnum px-4 py-2.5 text-right text-ink">
                   {quantity(p.current_qty)}
+                  {p.as_entered && (
+                    <span className="block text-micro text-faint">
+                      was {quantity(p.as_entered.qty)}
+                    </span>
+                  )}
                 </td>
                 <td className="tnum px-4 py-2.5 text-right text-muted">
                   {currency(p.avg_cost_basis)}
+                  {p.as_entered && (
+                    <span className="block text-micro text-faint">
+                      was {currency(p.as_entered.avg_cost)}
+                    </span>
+                  )}
                 </td>
                 <td className="tnum px-4 py-2.5 text-right text-ink">
                   {p.current_price > 0 ? (

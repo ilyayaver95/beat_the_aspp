@@ -23,6 +23,11 @@ export type Position = {
   total_sell_qty: number;
   baseline_qty: number;
   baseline_avg_cost: number;
+  // Splits that happened while the position was held. When present,
+  // every quantity and per-share figure above is in post-split shares,
+  // and as_entered is the same position in the shares actually traded.
+  splits?: { d: string; ratio: number; label: string }[];
+  as_entered?: { qty: number; avg_cost: number };
 };
 
 export type Summary = {

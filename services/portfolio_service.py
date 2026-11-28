@@ -318,7 +318,21 @@ def build_snapshot(user_id: int) -> tuple[list[dict], dict, dict]:
             "transfers_out":   transfers["total_out"],
         }, meta
 
-    prices = fetch_prices(tuple(all_tickers))
+    # Live prices are post-split; stored trades are at the prices paid.
+    # Restate every pre-split trade (and a baseline holding dated before
+    # a split) in today's shares, or a split reads as a crash. Cost and
+    # cash are unchanged by the restatement; only per-share figures move.
+    from services import splits as _sp
+
+    # Fetched alongside the prices — both are network-bound and
+    # independent, so the slower one sets the wait, not their sum.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_splits = pool.submit(
+            _sp.fetch_many, [_YAHOO_ALIASES.get(t, t) for t in all_tickers]
+        )
+        prices = fetch_prices(tuple(all_tickers))
+        split_map = f_splits.result()
+    baseline_date = _sp._parse_date(meta.get("as_of_date"))
 
     positions = []
     total_value  = 0.0
@@ -335,10 +349,31 @@ def build_snapshot(user_id: int) -> tuple[list[dict], dict, dict]:
         # pure latency, for rows get_all_trades had already returned.
         trades = trades_by_ticker.get(tkr, [])
 
-        pos = compute_combined_position(b_qty, b_avg, trades)
+        sp = split_map.get(_YAHOO_ALIASES.get(tkr, tkr).upper(), [])
+        adj_trades = _sp.adjust_trades(trades, sp)
+        bf = _sp.split_factor(baseline_date, sp) if (b and baseline_date) else 1.0
+        adj_b_qty, adj_b_avg = b_qty * bf, (b_avg / bf if bf else b_avg)
+
+        pos = compute_combined_position(adj_b_qty, adj_b_avg, adj_trades)
         pos["ticker"] = tkr
-        pos["baseline_qty"]      = round(b_qty, 6)
-        pos["baseline_avg_cost"] = round(b_avg, 4)
+        pos["baseline_qty"]      = round(adj_b_qty, 6)
+        pos["baseline_avg_cost"] = round(adj_b_avg, 4)
+
+        # Splits that happened while this was held, plus the position as
+        # entered (pre-split shares) — so the UI can show both, and the
+        # numbers can be checked against a broker statement either way.
+        held_from = min(
+            [d for d in ([baseline_date] if b and b_qty > 0 else [])
+             + [_sp._parse_date(t.get("trade_date")) for t in trades] if d],
+            default=None,
+        )
+        pos["splits"] = _sp.splits_since(held_from, sp)
+        if pos["splits"]:
+            raw = compute_combined_position(b_qty, b_avg, trades)
+            pos["as_entered"] = {
+                "qty": raw["current_qty"],
+                "avg_cost": raw["avg_cost_basis"],
+            }
         pos = enrich_with_price(pos, prices.get(tkr, 0.0))
         positions.append(pos)
 

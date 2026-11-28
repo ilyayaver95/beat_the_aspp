@@ -214,11 +214,24 @@ def _dashboard(user_id: int) -> None:
                 f"<div style='"
                 f"border:1px solid #333;border-radius:8px;padding:12px;"
                 f"margin-bottom:8px;background:#1a1a2e'>"
-                f"<div style='font-size:1.2rem;font-weight:700'>{pos['ticker']}</div>"
+                f"<div style='font-size:1.2rem;font-weight:700'>{pos['ticker']}"
+                + (
+                    f" <span style='font-size:.7rem;color:#f2a33c;border:1px solid #f2a33c55;"
+                    f"border-radius:9px;padding:1px 6px'>{pos['splits'][-1]['label']} split</span>"
+                    if pos.get("splits") else ""
+                )
+                + "</div>"
                 f"<div style='font-size:1.5rem;font-weight:700'>"
                 f"${pos['current_price']:,.2f}</div>"
                 f"<div style='color:#aaa;font-size:.85rem'>"
                 f"{pos['current_qty']:.4g} shares · avg ${pos['avg_cost_basis']:.2f}</div>"
+                + (
+                    f"<div style='color:#777;font-size:.75rem'>was "
+                    f"{pos['as_entered']['qty']:.4g} @ ${pos['as_entered']['avg_cost']:,.2f} "
+                    f"before the split</div>"
+                    if pos.get("as_entered") else ""
+                )
+                + f""
                 f"<div style='color:{color};font-size:1rem;font-weight:600'>"
                 f"{icon} {_fmt_currency(pos['unrealized_pnl'])} "
                 f"({_fmt_pct(pos['total_pnl_pct'])})</div>"
@@ -270,6 +283,14 @@ def _dashboard(user_id: int) -> None:
             "Total P&L":      pos["total_pnl"],
             "P&L %":          pos["total_pnl_pct"],
             "Status":         "Open" if pos["current_qty"] > 0 else "Closed",
+            # Quantities and averages above are post-split; this says so
+            # and gives the figures as entered.
+            "Split":          (
+                ", ".join(f"{x['label']} on {x['d']}" for x in pos["splits"])
+                + (f" (entered {pos['as_entered']['qty']:.4g} @ "
+                   f"${pos['as_entered']['avg_cost']:,.2f})"
+                   if pos.get("as_entered") else "")
+            ) if pos.get("splits") else "",
         })
     df = pd.DataFrame(rows)
 
