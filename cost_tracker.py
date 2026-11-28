@@ -13,9 +13,11 @@ HOW IT WORKS:
   4. Records are appended to data/usage_log.jsonl (one JSON per line).
   5. app.py reads session / 24h / total stats from the tracker singleton.
 
-PRICING (Claude API, USD per 1 million tokens, as of 2025):
-  claude-opus-4-6:    $15 input / $75 output / $18.75 cache-write / $1.50 cache-read
-  claude-sonnet-4-6:   $3 input / $15 output / $3.75  cache-write / $0.30 cache-read
+PRICING (Claude API, USD per 1 million tokens, as of Nov 2026):
+  claude-opus-5-5:     $4 input / $20 output / $5.00 cache-write / $0.20 cache-read
+  claude-sonnet-5-5:   $2 input / $10 output / $2.50 cache-write / $0.10 cache-read
+Cache writes are the 5-minute TTL (1.25x input). Older models stay in the
+table so historical usage rows keep pricing correctly.
 """
 
 import json
@@ -27,11 +29,32 @@ from typing import Optional
 
 # ── Pricing table (USD per 1M tokens) ─────────────────────────────────────
 _PRICING: dict[str, dict[str, float]] = {
+    "claude-opus-5-5": {
+        "input":        4.00,
+        "output":      20.00,
+        "cache_write":  5.00,
+        "cache_read":   0.20,
+    },
+    "claude-sonnet-5-5": {
+        "input":        2.00,
+        "output":      10.00,
+        "cache_write":  2.50,
+        "cache_read":   0.10,
+    },
+    "claude-haiku-5-5": {
+        "input":        0.10,
+        "output":       0.50,
+        "cache_write":  0.125,
+        "cache_read":   0.01,
+    },
+    # Previous generation — kept so historical usage rows price correctly.
+    # Opus 4.6 was listed here at $15/$75 (the Opus 4.1 rate), which
+    # overstated every past Opus run about 3x; corrected to $5/$25.
     "claude-opus-4-6": {
-        "input":       15.00,
-        "output":      75.00,
-        "cache_write": 18.75,
-        "cache_read":   1.50,
+        "input":        5.00,
+        "output":      25.00,
+        "cache_write":  6.25,
+        "cache_read":   0.50,
     },
     "claude-sonnet-4-6": {
         "input":        3.00,
@@ -40,14 +63,15 @@ _PRICING: dict[str, dict[str, float]] = {
         "cache_read":   0.30,
     },
     "claude-haiku-4-5-20251001": {
-        "input":        0.80,
-        "output":        4.00,
-        "cache_write":   1.00,
-        "cache_read":    0.08,
+        "input":        1.00,
+        "output":        5.00,
+        "cache_write":   1.25,
+        "cache_read":    0.10,
     },
 }
+_PRICING["claude-haiku-4-5"] = _PRICING["claude-haiku-4-5-20251001"]
 # Fallback — assume Opus pricing for unknown models (conservative / safe)
-_DEFAULT_RATES = _PRICING["claude-opus-4-6"]
+_DEFAULT_RATES = _PRICING["claude-opus-5-5"]
 
 # One ticker analysis = 3 agents + synthesis + JSON parse = 5 LLM calls.
 CALLS_PER_ANALYSIS = 5
@@ -425,7 +449,7 @@ class TrackedMessages:
             }]
         return kwargs
 
-    def parse(self, model: str = "claude-opus-4-6", **kwargs):
+    def parse(self, model: str = "claude-opus-5-5", **kwargs):
         kwargs = self._inject_cache_control(kwargs)
         result = self._real.parse(model=model, **kwargs)
         try:
@@ -445,7 +469,7 @@ class TrackedMessages:
             pass
         return result
 
-    def stream(self, model: str = "claude-opus-4-6", **kwargs):
+    def stream(self, model: str = "claude-opus-5-5", **kwargs):
         kwargs = self._inject_cache_control(kwargs)
         mgr = self._real.stream(model=model, **kwargs)
         return _TrackedStream(mgr, self._tracker, model)
@@ -558,6 +582,50 @@ def db_stats(user_id: int | None = None) -> dict:
                  "cost": 0.0, "calls": 0}
         return {"day": empty, "month": dict(empty), "total": dict(empty),
                 "by_model": []}
+
+
+def db_spend_since(user_id: int, since: datetime) -> float | None:
+    """
+    Claude spend recorded for one user since a moment. None if unreadable.
+
+    Only Anthropic calls are metered (see TrackedMessages), which is
+    exactly what a Claude credit balance is spent on.
+    """
+    try:
+        from sqlalchemy import text as _t
+        from db import get_engine
+
+        with get_engine().begin() as conn:
+            r = conn.execute(_t(
+                "SELECT COALESCE(SUM(cost),0) FROM usage_log "
+                "WHERE user_id = :u AND ts >= :since"
+            ), {"u": user_id, "since": since}).first()
+        return float(r[0])
+    except Exception:
+        return None
+
+
+def balance_left(user_id: int) -> dict | None:
+    """
+    The user's Claude balance, counted down by recorded spend.
+
+    {"set": 20.0, "set_at": "...", "spent": 2.58, "left": 17.42}, or None
+    when no balance has been entered. An estimate: spend made with the
+    same key outside this app is invisible here.
+    """
+    import auth_db
+
+    b = auth_db.get_anthropic_balance(user_id)
+    if b["amount"] is None or not b["set_at"]:
+        return None
+    since = datetime.fromisoformat(b["set_at"])
+    spent = db_spend_since(user_id, since)
+    return {
+        "set": round(b["amount"], 2),
+        "set_at": b["set_at"],
+        "spent": None if spent is None else round(spent, 4),
+        "left": None if spent is None else round(b["amount"] - spent, 2),
+    }
 
 
 def _db_load(since_ts: "datetime | None" = None) -> "list[dict] | None":

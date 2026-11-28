@@ -169,6 +169,20 @@ def _local_llm_for(user_id: int):
     return auth_db.get_local_llm(user_id)
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _local_models_for(base_url: str) -> list[str]:
+    """
+    Models the self-hosted server currently serves.
+
+    Cached because Streamlit reruns this script on every interaction and
+    the answer changes only when the user loads a different model in
+    their app. The 60s TTL is short enough that a newly downloaded model
+    shows up without a restart.
+    """
+    from llm_client import get_available_local_models
+    return get_available_local_models(base_url, timeout=3)
+
+
 def _invalidate_account() -> None:
     """Call after any write to account settings."""
     for f in (_api_keys_for, _telegram_for, _local_llm_for):
@@ -653,9 +667,9 @@ def _cost_tracker_panel() -> None:
                 )
 
         st.caption(
-            "Anthropic — Agents: claude-sonnet-4-6 · $3/M in · $15/M out  "
-            "· Synthesis: claude-opus-4-6 · $15/M in · $75/M out  "
-            "· Groq (llama-3.1-8b-instant) = $0.00  · Ollama = $0.00  "
+            "Anthropic — Agents: claude-sonnet-5-5 · $2/M in · $10/M out  "
+            "· Synthesis: claude-opus-5-5 · $4/M in · $20/M out  "
+            "· Groq (openai/gpt-oss-20b) = $0.00  · Ollama = $0.00  "
             "· Prompt caching active on Anthropic (system prompts cached → 90% cheaper on repeat runs)"
         )
 
@@ -670,13 +684,13 @@ def _cost_tracker_panel() -> None:
         avg_cr = est["cache_read"]
 
         cost_opus   = predict_analysis_cost(
-            "claude-opus-4-6", avg_in, avg_out, avg_cw, avg_cr
+            "claude-opus-5-5", avg_in, avg_out, avg_cw, avg_cr
         )
         cost_sonnet = predict_analysis_cost(
-            "claude-sonnet-4-6", avg_in, avg_out, avg_cw, avg_cr
+            "claude-sonnet-5-5", avg_in, avg_out, avg_cw, avg_cr
         )
         cost_haiku  = predict_analysis_cost(
-            "claude-haiku-4-5-20251001", avg_in, avg_out, avg_cw, avg_cr
+            "claude-haiku-5-5", avg_in, avg_out, avg_cw, avg_cr
         )
 
         p1, p2, p3, p4, p5 = st.columns(5)
@@ -1182,6 +1196,132 @@ def _run_analyses_for_grid(fav_tickers: list[str], provider: str, model: str) ->
     st.session_state["fav_grid_errors"] = errors
 
 
+# ── Model picker with live status ─────────────────────────────────
+#
+# One list for both apps lives in services/model_catalog.py; the dots
+# come from a cached check against the provider with the key a run would
+# actually use. A missing or rejected key gets a key box right here
+# instead of a trip to the sidebar.
+_PROVIDER_KEY = {
+    "groq": ("groq_key", _DEPLOYER_GROQ_KEY, "Groq", "https://console.groq.com/keys", "gsk_..."),
+    "gemini": ("gemini_key", _DEPLOYER_GEMINI_KEY, "Gemini", "https://aistudio.google.com/apikey", "AIza..."),
+    "api": ("anthropic_key", _DEPLOYER_ANTHROPIC_KEY, "Anthropic",
+            "https://console.anthropic.com/settings/keys", "sk-ant-..."),
+}
+
+
+def _inline_key_form(provider: str, rejected: str = "") -> None:
+    """Key box + Save & check, for a provider that has no usable key."""
+    from services import model_catalog as mc
+
+    field, _dep, label, url, ph = _PROVIDER_KEY[provider]
+    if rejected:
+        st.error(rejected, icon="🔑")
+    typed = st.text_input(
+        f"**{label} API key**", type="password", placeholder=ph,
+        key=f"inline_key_{provider}",
+        help=f"Get one at {url}. Checked with {label} before saving, at no cost.",
+    )
+    if st.button("Save & check", key=f"inline_key_save_{provider}",
+                 disabled=not typed.strip(), use_container_width=True):
+        key = typed.strip()
+        mc.forget(provider, key)
+        live, err = mc.live_models(provider, key)
+        if err.startswith("rejected:"):
+            st.error(err.removeprefix("rejected: ") + " Check you copied the whole key.")
+            return
+        if live is None:
+            st.warning(err or "Could not reach the provider to check the key.")
+            return
+        saved = dict(_api_keys_for(_USER_ID))
+        saved[field] = key
+        try:
+            auth_db.set_api_keys(_USER_ID, **saved)
+        except ValueError as e:
+            st.error(str(e))
+            return
+        _invalidate_account()
+        _apply_user_keys(_USER_ID)
+        st.rerun()
+    st.caption(f"[Get a key ↗]({url})")
+
+
+def _claude_balance() -> None:
+    """Credit left on the Anthropic account, counted down from what the user typed."""
+    from cost_tracker import balance_left
+
+    b = balance_left(_USER_ID)
+    if b and b["left"] is not None:
+        st.metric(
+            "Credit left", f"~${b['left']:,.2f}",
+            help=(f"${b['set']:,.2f} entered {b['set_at'][:10]}, minus "
+                  f"${b['spent']:,.2f} of Claude runs recorded since. Spend with "
+                  "this key outside the app is not counted."),
+        )
+        if b["left"] <= 0:
+            st.error("Probably out of credit — top up, then update the balance.")
+    with st.popover("Update balance" if b else "💳 Track credit left", use_container_width=True):
+        st.caption(
+            "Anthropic does not let an API key read its balance. Copy it from "
+            "[console billing ↗](https://console.anthropic.com/settings/billing) — "
+            "each Claude run here is then subtracted."
+        )
+        amt = st.number_input("Balance now ($)", min_value=0.0, step=1.0,
+                              value=float(b["left"]) if b and b["left"] is not None else 0.0,
+                              format="%.2f", key="claude_balance_input")
+        c1, c2 = st.columns(2)
+        if c1.button("Save", key="claude_balance_save", use_container_width=True):
+            auth_db.set_anthropic_balance(_USER_ID, amt)
+            st.rerun()
+        if b and c2.button("Stop tracking", key="claude_balance_clear", use_container_width=True):
+            auth_db.set_anthropic_balance(_USER_ID, None)
+            st.rerun()
+
+
+def _status_model_picker(provider: str, title: str) -> str | None:
+    """Selectbox with a status dot per model; None when there is no usable key."""
+    from services import model_catalog as mc
+
+    field, deployer, label, _url, _ph = _PROVIDER_KEY[provider]
+    key = _api_keys_for(_USER_ID)[field] or deployer
+    info = mc.statuses_for({provider: key})[provider]
+    if info["key_state"] in ("missing", "rejected"):
+        _inline_key_form(
+            provider,
+            rejected=(f"{label} rejected the saved key — paste a new one."
+                      if info["key_state"] == "rejected" else ""),
+        )
+        return None
+
+    models = info["models"]
+    by_id = {m["id"]: m for m in models}
+    usable = [m["id"] for m in models if m["status"] not in ("unavailable", "nokey")]
+    if provider == "api":
+        # Both run on every analysis — show their health, nothing to choose.
+        st.markdown(f"**{title}**")
+        roles = {"claude-opus-5-5": "synthesis", "claude-sonnet-5-5": "agents"}
+        for m in models:
+            st.caption(f"{mc.DOT[m['status']]} `{m['id']}` · {roles.get(m['id'], '')}"
+                       + (f" — {m['detail']}" if m["status"] != "available" else ""))
+        return None
+    choice = st.selectbox(
+        f"**{title}**",
+        options=[m["id"] for m in models],
+        index=[m["id"] for m in models].index(usable[0]) if usable else 0,
+        format_func=lambda i: f"{mc.DOT[by_id[i]['status']]} {i}",
+        help="🟢 ready · 🟡 deprecated · 🔴 unavailable · ⚪ not checked",
+        key=f"model_pick_{provider}",
+    )
+    picked = by_id[choice]
+    if picked["status"] == "unavailable":
+        st.error(picked["detail"], icon="🔴")
+    elif picked["status"] == "deprecated":
+        st.warning(picked["detail"], icon="🟡")
+    elif picked["status"] == "unknown":
+        st.caption(f"⚪ {picked['detail']}")
+    return choice
+
+
 # ── Gate: if the grid is requested, render it and skip the rest ───
 if st.session_state.get("show_favorites_grid"):
     _favs = load_favorites()
@@ -1190,7 +1330,7 @@ if st.session_state.get("show_favorites_grid"):
     _grid_provider = st.session_state.get("last_used_provider") or "groq"
     _grid_model = (
         st.session_state.get("last_used_model")
-        or ("llama-3.1-8b-instant" if _grid_provider == "groq" else "llama3.2")
+        or ("openai/gpt-oss-20b" if _grid_provider == "groq" else "llama3.2")
     )
     if st.session_state.pop("fav_grid_run_pending", False):
         _run_analyses_for_grid(_favs, provider=_grid_provider, model=_grid_model)
@@ -1271,12 +1411,30 @@ with col3:
             help="Your server's OpenAI-compatible URL, including /v1",
             key="local_llm_url",
         )
-        ollama_model = st.text_input(
-            "**Model**",
-            value=_local["model"] or "qwen3.5",
-            help="Exactly as the server reports it at /v1/models",
-            key="local_llm_model",
-        )
+        # Ask the server what it has loaded rather than making the user
+        # type an id that has to match its spelling exactly. Falls back
+        # to a free-text box when the endpoint cannot be read, so a
+        # sleeping server never locks the model out of reach.
+        _detected = _local_models_for((local_url or "").strip())
+        if _detected:
+            _saved = _local["model"]
+            ollama_model = st.selectbox(
+                "**Model**",
+                options=_detected,
+                index=_detected.index(_saved) if _saved in _detected else 0,
+                help="Models your server reports at /v1/models",
+                key="local_llm_model_pick",
+            )
+        else:
+            ollama_model = st.text_input(
+                "**Model**",
+                value=_local["model"] or "qwen3.5",
+                help=(
+                    "The server did not answer, so this is not checked — "
+                    "type the id exactly as it reports it at /v1/models"
+                ),
+                key="local_llm_model",
+            )
         if (local_url or "").strip() != (_local["base_url"] or "") or \
            (ollama_model or "").strip() != (_local["model"] or ""):
             try:
@@ -1286,28 +1444,15 @@ with col3:
                 st.error(str(e))
 
     elif provider == "gemini":
-        ollama_model = st.selectbox(
-            "**Gemini Model**",
-            options=["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
-            help="Flash is fast and free-tier friendly; Pro reasons better.",
-        )
+        ollama_model = _status_model_picker("gemini", "Gemini Model") or "gemini-3.8-flash"
 
     elif provider == "groq":
-        ollama_model = st.selectbox(
-            "**Groq Model**",
-            options=[
-                "llama-3.1-8b-instant",
-                "llama-3.3-70b-versatile",
-                "meta-llama/llama-4-maverick-17b-128e-instruct",
-                "qwen/qwen3-32b",
-            ],
-            help=(
-                "llama-3.1-8b-instant = fast & reliable on free tier (recommended)  ·  "
-                "llama-3.3-70b-versatile = better reasoning but hits 6K tok/min rate limit "
-                "with 3 parallel agents — runs may stall  ·  "
-                "llama-4-maverick = latest Llama 4"
-            ),
-        )
+        ollama_model = _status_model_picker("groq", "Groq Model") or "openai/gpt-oss-120b"
+
+    elif provider == "api":
+        _status_model_picker("api", "Claude models")
+        _claude_balance()
+        ollama_model = "llama3.2"   # unused: the Claude pipeline fixes its models
     else:
         ollama_model = "llama3.2"
 

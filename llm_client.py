@@ -20,7 +20,7 @@ DESIGN PATTERN — Duck Typing:
 GROQ API (best free option):
   - Sign up at https://console.groq.com/ (completely free)
   - Add GROQ_API_KEY to your .env file
-  - Uses Llama 3.3-70B: near GPT-4 quality, blazing fast
+  - Uses openai/gpt-oss-120b (open weights), blazing fast
   - Free tier: 14,400 requests/day — plenty for stock analysis
   - No installation, no local GPU, no downloads
 
@@ -375,7 +375,7 @@ class _OllamaMessages:
         """
         Call Ollama and parse the JSON response into a Pydantic model.
 
-        The model= kwarg from agents contains "claude-opus-4-6" — we ignore it
+        The model= kwarg from agents contains "claude-opus-5-5" — we ignore it
         and always use the Ollama model configured at startup.
 
         Extra kwargs (thinking, output_config) are silently ignored —
@@ -838,9 +838,10 @@ class _GeminiMessages(_GroqMessages):
     # GEMINI_MAX_RPM overrides them without a code change, and a paid tier
     # should set it high or to 0 to disable pacing entirely.
     _MODEL_RPM = {
+        "gemini-3.8-flash": 10,
+        "gemini-3.5-flash-lite": 15,
         "gemini-2.5-pro": 5,
         "gemini-2.5-flash": 10,
-        "gemini-2.0-flash": 15,
     }
     # An unrecognised model gets the most conservative ceiling rather than
     # none: being slower than necessary is recoverable, being rate-limited
@@ -1012,7 +1013,7 @@ class GeminiLLMClient:
 
     BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
-    def __init__(self, model: str = "gemini-2.5-flash", api_key: str | None = None):
+    def __init__(self, model: str = "gemini-3.8-flash", api_key: str | None = None):
         from openai import OpenAI
 
         api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get(
@@ -1039,7 +1040,7 @@ class GroqLLMClient:
     WHY GROQ?
       - Completely free tier (14,400 requests/day)
       - No installation, no downloads, no local GPU required
-      - Uses Llama 3.3-70B — near GPT-4 quality
+      - Uses openai/gpt-oss-120b (open weights) by default
       - Blazing fast inference (custom LPU hardware)
       - OpenAI-compatible API
 
@@ -1049,12 +1050,11 @@ class GroqLLMClient:
       3. Add to .env:  GROQ_API_KEY=your-key-here
 
     Good Groq models for financial analysis:
-      llama-3.3-70b-versatile   — best quality, recommended (default)
-      llama-3.1-8b-instant      — faster, lower quality
-      mixtral-8x7b-32768        — good structured output, 32K context
+      openai/gpt-oss-120b   — best quality (default)
+      openai/gpt-oss-20b    — faster, lower quality
     """
 
-    def __init__(self, model: str = "llama-3.3-70b-versatile", api_key: str | None = None):
+    def __init__(self, model: str = "openai/gpt-oss-120b", api_key: str | None = None):
         from groq import Groq
         api_key = api_key or os.environ.get("GROQ_API_KEY")
         if not api_key:
@@ -1118,10 +1118,65 @@ class AnthropicLLMClient:
         self.messages = TrackedMessages(self._client.messages, _tracker)
 
     def get_model_name(self) -> str:
-        return "claude-opus-4-6"
+        return "claude-opus-5-5"
 
 
 # ── Factory ────────────────────────────────────────────────────────────────
+
+
+def probe_local_models(
+    base_url: str | None = None,
+    api_key: str | None = None,
+    timeout: float = 4.0,
+) -> tuple[list[str], str]:
+    """
+    Ask a self-hosted server which models it currently serves.
+
+    Every OpenAI-compatible app — Bionic, LM Studio, llama.cpp's server,
+    vLLM, Ollama's /v1 — implements GET /v1/models, so one request covers
+    all of them. That beats asking the user to type an id that has to
+    match the server's spelling exactly.
+
+    Returns (models, error). The error is a message fit to show, not a
+    stack trace, and is empty on success — a reachable server with
+    nothing loaded returns ([], "") rather than a fabricated failure.
+    """
+    url = (base_url or os.environ.get("LOCAL_LLM_BASE_URL") or "").strip().rstrip("/")
+    if not url:
+        return [], "No local model endpoint configured."
+    if not url.endswith("/v1"):
+        url += "/v1"
+
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    try:
+        resp = requests.get(f"{url}/models", timeout=timeout, headers=headers)
+        resp.raise_for_status()
+        data = resp.json().get("data", [])
+    except requests.exceptions.ConnectionError:
+        return [], f"Could not reach {url} — is the app running with its server on?"
+    except requests.exceptions.Timeout:
+        return [], f"{url} did not answer within {timeout:g}s."
+    except Exception as e:
+        return [], f"{url} returned an unusable response: {e}"
+
+    ids = sorted({
+        str(m.get("id", "")).strip()
+        for m in data
+        if isinstance(m, dict) and str(m.get("id", "")).strip()
+    })
+    # Embedding and reranking models sit in the same list but cannot do
+    # chat completions, so offering them only produces a puzzling failure
+    # at analysis time.
+    return [i for i in ids if "embed" not in i.lower() and "rerank" not in i.lower()], ""
+
+
+def get_available_local_models(
+    base_url: str | None = None,
+    api_key: str | None = None,
+    timeout: float = 4.0,
+) -> list[str]:
+    """Model ids the self-hosted endpoint offers; [] if it cannot be read."""
+    return probe_local_models(base_url, api_key, timeout)[0]
 
 
 def get_available_ollama_models(base_url: str = "http://localhost:11434") -> list[str]:
@@ -1156,7 +1211,7 @@ def create_llm_client(
                    "ollama" → Local Ollama     (requires Ollama running, FREE)
         model:     Override model name for Ollama or Groq
                    Ollama default: "llama3.2"
-                   Groq default:   "llama-3.3-70b-versatile"
+                   Groq default:   "openai/gpt-oss-120b"
         api_key:   Use this key instead of the environment's. Passed
                    explicitly rather than via os.environ because several
                    requests share one process on Vercel, and a global
@@ -1169,11 +1224,11 @@ def create_llm_client(
         return AnthropicLLMClient(api_key=api_key)
 
     if provider == "groq":
-        groq_model = model or "llama-3.3-70b-versatile"
+        groq_model = model or "openai/gpt-oss-120b"
         return GroqLLMClient(model=groq_model, api_key=api_key)
 
     if provider == "gemini":
-        return GeminiLLMClient(model=model or "gemini-2.5-flash", api_key=api_key)
+        return GeminiLLMClient(model=model or "gemini-3.8-flash", api_key=api_key)
 
     if provider == "local":
         return LocalLLMClient(

@@ -174,7 +174,7 @@ Two sub-steps that look like one:
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │  Sub-step A: WRITE                                           │
-│  Model: claude-opus-4-6                                      │
+│  Model: claude-opus-5-5                                      │
 │  Why Opus? Reconciling 3 conflicting signals needs depth.    │
 │  Mode: streaming, adaptive thinking, effort=high             │
 │  Output: free-form analyst narrative (printed to terminal)   │
@@ -183,7 +183,7 @@ Two sub-steps that look like one:
                           ▼  full_text (string)
 ┌──────────────────────────────────────────────────────────────┐
 │  Sub-step B: EXTRACT                                         │
-│  Model: claude-sonnet-4-6                                    │
+│  Model: claude-sonnet-5-5                                    │
 │  Why Sonnet? It's a parsing job, not a reasoning job.        │
 │  Mode: parse() with output_format=FinalReport                │
 │  Output: validated Pydantic FinalReport                      │

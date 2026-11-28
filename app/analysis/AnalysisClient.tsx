@@ -18,6 +18,9 @@ import { AnalysisReport } from "@/components/AnalysisReport";
 import { CostPanel, type Costs } from "@/components/CostPanel";
 
 import { FavoritesGrid, type GridRow } from "./FavoritesGrid";
+import { ProviderPicker, effectiveModel, type Provider } from "./ProviderPicker";
+
+export type { Provider };
 import {
   scoreTone,
   verdictTone,
@@ -25,16 +28,6 @@ import {
   type AnalysisSummary,
   type Quota,
 } from "@/lib/analysis-types";
-
-export type Provider = {
-  id: string;
-  label: string;
-  note: string;
-  models: string[];
-  user_key: boolean;
-  server_key: boolean;
-  available: boolean;
-};
 
 type HistoryRow = {
   id: number;
@@ -51,7 +44,7 @@ export function AnalysisClient({
   initialFavorites,
   initialCosts,
   costsAllScope,
-  providers,
+  providers: initialProviders,
 }: {
   initialStored: AnalysisSummary[];
   initialQuota: Quota | null;
@@ -61,6 +54,15 @@ export function AnalysisClient({
   providers: Provider[];
 }) {
   const [ticker, setTicker] = useState("");
+  // Held in state so saving a key or a balance can redraw the dots
+  // without reloading the page.
+  const [providers, setProviders] = useState(initialProviders);
+  // Merge by id: a balance update sends back one provider, a key save
+  // sends back all of them.
+  const mergeProviders = (incoming: Provider[]) =>
+    setProviders((prev) =>
+      prev.map((p) => incoming.find((i) => i.id === p.id) ?? p),
+    );
   // Default to the first provider that actually has a key behind it,
   // rather than assuming Groq is configured.
   const usable = providers.filter((p) => p.available);
@@ -69,6 +71,8 @@ export function AnalysisClient({
   );
   const [model, setModel] = useState("");
   const active = providers.find((p) => p.id === provider);
+  const runModel = effectiveModel(active, model);
+  const providerReady = Boolean(active?.available);
   // Past runs for whatever is on screen, so an old verdict can be
   // reopened instead of being lost when the next run overwrites it.
   const [history, setHistory] = useState<HistoryRow[]>([]);
@@ -108,7 +112,7 @@ export function AnalysisClient({
       const res = await fetch("/api/analysis", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ticker: clean, provider, model }),
+        body: JSON.stringify({ ticker: clean, provider, model: runModel }),
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
@@ -172,70 +176,31 @@ export function AnalysisClient({
             />
             <button
               type="submit"
-              disabled={running || !ticker.trim() || outOfRuns}
+              disabled={running || !ticker.trim() || outOfRuns || !providerReady}
+              title={providerReady ? undefined : `Add a ${active?.label ?? ""} key below first`}
               className="min-h-[48px] shrink-0 rounded-ctl bg-signal-fill px-5 font-medium text-signal-ink transition hover:bg-signal-press active:scale-[0.99] disabled:opacity-40"
             >
               {running ? "Running…" : "Analyse"}
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div data-tour="provider" className="flex flex-wrap gap-1 rounded-ctl bg-app p-1">
-              {providers.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    setProvider(p.id);
-                    setModel("");
-                  }}
-                  disabled={!p.available}
-                  title={
-                    p.available
-                      ? p.user_key
-                        ? "Using your own key"
-                        : "Using the server's key"
-                      : `No ${p.label} key — add one on the Account page`
-                  }
-                  className={`min-h-[34px] rounded-ctl px-3 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                    provider === p.id
-                      ? "bg-raised font-medium text-ink"
-                      : "text-faint hover:text-ink"
-                  }`}
-                >
-                  {p.label}
-                  <span className="ml-1 opacity-60">{p.note}</span>
-                  {p.user_key && (
-                    <span
-                      aria-label="using your own key"
-                      className="ml-1 text-gain"
-                    >
-                      •
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-            <select
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              aria-label="Model"
-              className="min-h-[34px] rounded-ctl border border-line bg-app px-2 text-caption text-ink outline-none focus:border-signal"
-            >
-              <option value="">Default model</option>
-              {(active?.models ?? []).map((mm) => (
-                <option key={mm} value={mm}>
-                  {mm}
-                </option>
-              ))}
-            </select>
-            {quota && quota.limit > 0 && (
-              <span className="text-caption text-faint">
-                {quota.remaining} of {quota.limit} runs left today
-              </span>
-            )}
-          </div>
+          {quota && quota.limit > 0 && (
+            <p className="text-caption text-faint">
+              {quota.remaining} of {quota.limit} runs left today
+            </p>
+          )}
         </form>
+
+        <div className="mt-3">
+          <ProviderPicker
+            providers={providers}
+            onProviders={mergeProviders}
+            provider={provider}
+            onProvider={setProvider}
+            model={model}
+            onModel={setModel}
+          />
+        </div>
 
         {running && (
           <p className="mt-3 rounded-ctl border border-line bg-app px-3 py-2.5 text-body text-ink">
@@ -266,7 +231,7 @@ export function AnalysisClient({
             const res = await fetch("/api/analysis", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ ticker: t, provider, model }),
+              body: JSON.stringify({ ticker: t, provider, model: runModel }),
             });
             if (res.ok) return null;
             const body = await res.json().catch(() => ({}));

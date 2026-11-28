@@ -33,6 +33,8 @@ export async function PUT(request: Request) {
               "gemini_key",
               "telegram_bot_token",
               "telegram_chat_id",
+              "local_base_url",
+              "local_model",
             ] as const
           )
             .filter((k) => k in body)

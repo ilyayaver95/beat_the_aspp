@@ -38,9 +38,12 @@ export async function GET(request: Request) {
  * unrecognised provider to Anthropic, so picking Gemini ran Claude and
  * failed with an Anthropic billing error. A new provider must be added
  * here as well as in services/api_app.py — an unknown one is now
- * rejected loudly instead of being redirected.
+ * rejected loudly instead of being redirected. Keep it in step with
+ * ANALYSIS_PROVIDERS there and with the ids /api/py/models advertises,
+ * or the UI draws a button this route refuses — which is exactly what
+ * happened to "local".
  */
-const PROVIDERS = new Set(["groq", "gemini", "api"]);
+const PROVIDERS = new Set(["groq", "gemini", "api", "local"]);
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => ({}));

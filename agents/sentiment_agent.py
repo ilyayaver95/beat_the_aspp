@@ -81,7 +81,7 @@ def run_sentiment_agent(
     #   For truly massive datasets (hundreds of articles), you would
     #   want to summarize in batches first, then synthesize.
     response = client.messages.parse(
-        model="claude-sonnet-4-6",
+        model="claude-sonnet-5-5",
         max_tokens=4096,
         system=system_prompt,
         messages=[{"role": "user", "content": user_prompt}],

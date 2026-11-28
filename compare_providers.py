@@ -65,7 +65,7 @@ from cost_tracker import tracker as cost_tracker
 
 DEFAULT_MODELS = {
     "api":  None,  # orchestrator picks sonnet for agents + opus for synthesis
-    "groq": "llama-3.1-8b-instant",  # higher free-tier rate limits than 70b
+    "groq": "openai/gpt-oss-20b",  # higher free-tier rate limits than 120b
 }
 
 SNAPSHOT_DIR = Path("data/comparison_cache")
@@ -163,7 +163,7 @@ def load_cached_anthropic(ticker: str, max_age_minutes: int = 240) -> dict | Non
     return {
         "ticker":      ticker,
         "provider":    "api",
-        "model":       "claude-sonnet-4-6 (agents) + claude-opus-4-6 (synthesis)",
+        "model":       "claude-sonnet-5-5 (agents) + claude-opus-5-5 (synthesis)",
         "error":       None,
         "elapsed_sec": 0.0,  # cached — wall-time not preserved
         "cost_usd":    round(cost, 4),
@@ -198,8 +198,8 @@ def run_one(ticker: str, provider: str, model: str | None = None) -> dict:
         "ticker":      ticker,
         "provider":    provider,
         "model":       model or (
-            "claude-sonnet-4-6 (agents) + claude-opus-4-6 (synthesis)"
-            if provider == "api" else "llama-3.3-70b-versatile"
+            "claude-sonnet-5-5 (agents) + claude-opus-5-5 (synthesis)"
+            if provider == "api" else "openai/gpt-oss-120b"
         ),
         "error":       error,
         "elapsed_sec": elapsed,

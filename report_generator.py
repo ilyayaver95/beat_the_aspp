@@ -51,7 +51,7 @@ def build_html_report(
     final_report: FinalReport,
     market_data: dict | None,
     news_articles: list | None,
-    model_name: str = "claude-opus-4-6",
+    model_name: str = "claude-opus-5-5",
 ) -> str:
     """
     Build the complete HTML report and RETURN it as a string.
@@ -101,7 +101,7 @@ def generate_html_report(
     final_report: FinalReport,
     market_data: dict | None,
     news_articles: list | None,
-    model_name: str = "claude-opus-4-6",
+    model_name: str = "claude-opus-5-5",
     open_browser: bool = True,
 ) -> str | None:
     """
@@ -727,7 +727,7 @@ def _build_full_page(
     ticker, company_name, final_report, scores_html,
     chart_html, tech_report, fundamentals_html,
     sentiment_html, summary_html, date_str,
-    fund_summary="", sent_summary="", model_name="claude-opus-4-6",
+    fund_summary="", sent_summary="", model_name="claude-opus-5-5",
 ) -> str:
     """Assemble all sections into a complete HTML page."""
 

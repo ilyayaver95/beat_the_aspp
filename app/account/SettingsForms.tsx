@@ -65,6 +65,13 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
   const [gemini, setGemini] = useState("");
   const [localUrl, setLocalUrl] = useState(initial?.local_base_url ?? "");
   const [localModel, setLocalModel] = useState(initial?.local_model ?? "");
+  // Models the endpoint reports at /v1/models. Probed on demand rather
+  // than on load: the request goes out to the user's own machine, and a
+  // sleeping server would stall this page for everyone else's settings.
+  const [detected, setDetected] = useState<string[]>([]);
+  const [detectMsg, setDetectMsg] = useState<
+    { ok?: string; error?: string } | null
+  >(null);
   const [tgToken, setTgToken] = useState("");
   const [tgChat, setTgChat] = useState(initial?.telegram_chat_id ?? "");
   // Keys the user asked to remove; sent as "" so the server clears them.
@@ -75,6 +82,7 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
   );
   const [saving, startSave] = useTransition();
   const [testing, startTest] = useTransition();
+  const [detecting, startDetect] = useTransition();
 
   function save() {
     setMsg(null);
@@ -141,6 +149,41 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
         setTestMsg({ ok: "Sent — check Telegram." });
       } catch (e) {
         setTestMsg({ error: (e as Error).message });
+      }
+    });
+  }
+
+  /**
+   * Ask the endpoint what it has loaded, and offer the answer as chips.
+   *
+   * The URL in the box is sent rather than the saved one, so an endpoint
+   * can be checked before it is committed — otherwise the only way to
+   * learn a typo is to save it and watch an analysis fail.
+   */
+  function detect() {
+    setDetectMsg(null);
+    startDetect(async () => {
+      try {
+        const res = await fetch(
+          `/api/local-models?base_url=${encodeURIComponent(localUrl.trim())}`,
+        );
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.error ?? `Failed (${res.status})`);
+        setDetected(body.models ?? []);
+        if (body.error) {
+          setDetectMsg({ error: body.error });
+        } else if (!body.models?.length) {
+          setDetectMsg({
+            error: "The server answered but has no chat model loaded.",
+          });
+        } else {
+          setDetectMsg({
+            ok: `${body.models.length} model${body.models.length === 1 ? "" : "s"} found — pick one below.`,
+          });
+        }
+      } catch (e) {
+        setDetected([]);
+        setDetectMsg({ error: (e as Error).message });
       }
     });
   }
@@ -333,20 +376,64 @@ export function SettingsForms({ initial }: { initial: Settings | null }) {
             <label className={label} htmlFor="localmodel">
               Model name
             </label>
-            <input
-              id="localmodel"
-              value={localModel}
-              onChange={(e) => setLocalModel(e.target.value)}
-              placeholder="qwen3.5"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              autoComplete="off"
-              data-1p-ignore
-              className={field}
-            />
+            <div className="flex gap-2">
+              <input
+                id="localmodel"
+                list="local-model-options"
+                value={localModel}
+                onChange={(e) => setLocalModel(e.target.value)}
+                placeholder="qwen/qwen3.5-9b"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoComplete="off"
+                data-1p-ignore
+                className={field}
+              />
+              <datalist id="local-model-options">
+                {detected.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+              <button
+                type="button"
+                onClick={detect}
+                disabled={detecting || !localUrl.trim()}
+                className={`${btnGhost} shrink-0`}
+              >
+                {detecting ? "Checking…" : "Detect"}
+              </button>
+            </div>
             <p className="mt-1.5 text-caption text-faint">
-              Exactly as the server reports it at /v1/models.
+              Exactly as the server reports it at /v1/models — Detect reads
+              that list for you.
+            </p>
+
+            {detected.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {detected.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setLocalModel(m)}
+                    className={`rounded-ctl border px-2.5 py-1.5 text-caption transition-colors ${
+                      localModel === m
+                        ? "border-signal bg-signal-wash text-signal"
+                        : "border-line text-muted hover:bg-wash"
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            )}
+            {detectMsg && (
+              <div className="mt-2">
+                <Status msg={detectMsg} />
+              </div>
+            )}
+            <p className="mt-1.5 text-caption text-faint">
+              Detected models are still only saved when you press Save.
             </p>
           </div>
 

@@ -296,7 +296,7 @@ def _synthesize(
 
         # Build kwargs — Anthropic-specific params only sent to Anthropic
         stream_kwargs = dict(
-            model="claude-opus-4-6",
+            model="claude-opus-5-5",
             max_tokens=8192,
             system=system_prompt,
             messages=[{"role": "user", "content": user_prompt}],
@@ -324,7 +324,7 @@ def _synthesize(
 
     else:
         parse_kwargs = dict(
-            model="claude-opus-4-6",
+            model="claude-opus-5-5",
             max_tokens=8192,
             system=system_prompt,
             messages=[{"role": "user", "content": user_prompt}],
@@ -401,12 +401,12 @@ def _parse_streamed_report(text, ticker, tech, fund, sent, composite, client) ->
     """
     Convert the streamed analyst narrative into a structured FinalReport.
 
-    Uses claude-sonnet-4-6 (not Opus) — this is pure JSON extraction from
+    Uses claude-sonnet-5-5 (not Opus) — this is pure JSON extraction from
     an already-written narrative. Sonnet handles it perfectly at ~5x lower cost.
     """
     set_context(ticker, "synthesis_parse")
     response = client.messages.parse(
-        model="claude-sonnet-4-6",
+        model="claude-sonnet-5-5",
         max_tokens=4096,
         system="""Extract a structured FinalReport JSON from the analyst narrative below.
 Derive all fields from the text. Return ONLY valid JSON matching the FinalReport schema.""",

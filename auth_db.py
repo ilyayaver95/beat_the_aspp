@@ -88,8 +88,11 @@ def init_db() -> None:
 
     # Bring-your-own API keys, added after the table shipped.
     # create_all never alters an existing table, so add them explicitly.
+    # anthropic_balance / _set_at: the console balance the user typed in,
+    # and when — the app counts recorded spend down from it.
     for col in ("anthropic_key", "groq_key", "gemini_key",
-                "local_base_url", "local_model"):
+                "local_base_url", "local_model",
+                "anthropic_balance", "anthropic_balance_set_at"):
         try:
             with eng.begin() as conn:
                 conn.execute(text(f"ALTER TABLE users ADD COLUMN {col} TEXT"))
@@ -637,6 +640,50 @@ def set_api_keys(
                 "gemini_key = :m WHERE id = :id"
             ),
             {"a": a or None, "g": g or None, "m": m or None, "id": int(user_id)},
+        )
+
+
+# ── Claude credit balance ─────────────────────────────────────────
+#
+# Anthropic offers no endpoint that tells a normal API key how much
+# prepaid credit is left, so the user types in what their console shows
+# and the app subtracts the Claude spend it records from then on. Stored
+# as text so the same columns work on SQLite and Postgres.
+
+
+def get_anthropic_balance(user_id: int) -> dict:
+    """{"amount": float | None, "set_at": ISO-8601 UTC string | ""}."""
+    with get_engine().begin() as conn:
+        row = conn.execute(
+            text("SELECT anthropic_balance, anthropic_balance_set_at "
+                 "FROM users WHERE id = :id"),
+            {"id": int(user_id)},
+        ).first()
+    if row is None or row[0] in (None, ""):
+        return {"amount": None, "set_at": ""}
+    try:
+        amount = float(row[0])
+    except ValueError:
+        return {"amount": None, "set_at": ""}
+    return {"amount": amount, "set_at": row[1] or ""}
+
+
+def set_anthropic_balance(user_id: int, amount: float | None) -> None:
+    """Record the balance as of now; None clears it."""
+    if amount is not None:
+        amount = float(amount)
+        if not (0 <= amount <= 1_000_000):
+            raise ValueError("Enter the balance in dollars, e.g. 20 or 18.50.")
+    set_at = (
+        datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if amount is not None else None
+    )
+    with get_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE users SET anthropic_balance = :b, "
+                 "anthropic_balance_set_at = :t WHERE id = :id"),
+            {"b": None if amount is None else f"{amount:.4f}",
+             "t": set_at, "id": int(user_id)},
         )
 
 

@@ -24,11 +24,18 @@ export type PictureMarker = {
   qty: number;
   action: "BUY" | "SELL";
   notes: string;
+  // Present only on fills made before a later split: price and qty
+  // above are restated in today's shares, these are what was entered.
+  orig_price?: number;
+  orig_qty?: number;
+  split_factor?: number;
 };
+export type PictureSplit = { d: string; ratio: number; label: string };
 export type Picture = {
   ticker: string;
   series: PicturePoint[];
   markers: PictureMarker[];
+  splits?: PictureSplit[];
   summary: {
     total_bought_qty: number;
     total_sold_qty: number;
@@ -50,6 +57,8 @@ export function TradePicture({ picture }: { picture: Picture }) {
   const clipId = useId();
   const [hover, setHover] = useState<number | null>(null);
   const { series, markers, summary, ticker } = picture;
+  const splits = picture.splits ?? [];
+  const adjusted = markers.some((m) => m.split_factor);
 
   const geom = useMemo(() => {
     if (series.length < 2) return null;
@@ -171,6 +180,33 @@ export function TradePicture({ picture }: { picture: Picture }) {
               strokeLinecap="round"
             />
 
+            {/* Split ex-dates: everything left of a line is restated in
+                post-split shares, so say where that happens. */}
+            {splits.map((s) => {
+              const sx = geom.x(Date.parse(s.d));
+              return (
+                <g key={`split-${s.d}`} pointerEvents="none">
+                  <line
+                    x1={sx}
+                    x2={sx}
+                    y1={PAD.top}
+                    y2={H - PAD.bottom}
+                    stroke="#fbbf24"
+                    strokeOpacity="0.7"
+                    strokeDasharray="4 4"
+                  />
+                  <text
+                    x={sx + 5}
+                    y={PAD.top + 12}
+                    fontSize="14"
+                    fill="#fbbf24"
+                  >
+                    {s.label} split
+                  </text>
+                </g>
+              );
+            })}
+
             {/* First and last date, so the window is readable. */}
             <text
               x={PAD.left}
@@ -225,7 +261,17 @@ export function TradePicture({ picture }: { picture: Picture }) {
                   const cx = geom.x(Date.parse(m.d));
                   const cy = geom.y(m.price);
                   const label = `${m.action} ${m.qty} @ ${currency(m.price)}`;
-                  const w = Math.max(190, label.length * 9.2);
+                  const sub = [
+                    m.d,
+                    m.split_factor
+                      ? `entered ${m.orig_qty} @ ${currency(m.orig_price ?? 0)} pre-split`
+                      : "",
+                    m.notes,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  const hasSub = Boolean(m.notes || m.split_factor);
+                  const w = Math.max(190, label.length * 9.2, hasSub ? sub.length * 8.2 : 0);
                   // Flip the tooltip when near the right edge.
                   const bx = Math.min(Math.max(cx - w / 2, 4), W - w - 4);
                   const by = cy > 80 ? cy - 52 : cy + 18;
@@ -235,7 +281,7 @@ export function TradePicture({ picture }: { picture: Picture }) {
                         x={bx}
                         y={by}
                         width={w}
-                        height={m.notes ? 46 : 30}
+                        height={hasSub ? 46 : 30}
                         rx="6"
                         fill="#151d31"
                         stroke="#ffffff"
@@ -246,10 +292,10 @@ export function TradePicture({ picture }: { picture: Picture }) {
                       </text>
                       <text
                         x={bx + 8}
-                        y={by + (m.notes ? 37 : 19)}
+                        y={by + (hasSub ? 37 : 19)}
                         fontSize="15" fill="#96a1ba"
                       >
-                        {m.notes ? `${m.d} · ${m.notes}` : ""}
+                        {hasSub ? sub : ""}
                       </text>
                     </>
                   );
@@ -260,7 +306,7 @@ export function TradePicture({ picture }: { picture: Picture }) {
         </div>
       )}
 
-      <div className="mt-2 flex items-center gap-4 text-micro text-faint">
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-micro text-faint">
         <span className="flex items-center gap-1.5">
           <span
             aria-hidden="true"
@@ -277,6 +323,12 @@ export function TradePicture({ picture }: { picture: Picture }) {
           />
           Sell
         </span>
+        {adjusted && (
+          <span>
+            Pre-split fills are shown in today&apos;s shares so they line up
+            with the price — hover one for what you entered.
+          </span>
+        )}
       </div>
     </figure>
   );

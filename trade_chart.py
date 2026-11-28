@@ -127,7 +127,14 @@ def _marker_trace(trades: list[dict], action: str) -> go.Scatter | None:
         xs.append(when)
         ys.append(price)
         note = (t.get("notes") or "").strip()
-        labels.append(f"{qty:.4g} @ ${price:,.2f}" + (f"<br><i>{note}</i>" if note else ""))
+        pre = (
+            f"<br>entered {float(t['orig_quantity']):.4g} @ "
+            f"${float(t['orig_price']):,.2f} pre-split"
+            if t.get("split_factor") else ""
+        )
+        labels.append(
+            f"{qty:.4g} @ ${price:,.2f}" + pre + (f"<br><i>{note}</i>" if note else "")
+        )
 
     if not xs:
         return None
@@ -161,7 +168,11 @@ def build_trade_picture(
     Returns (fig, summary). `fig` is None when there is no price history to draw
     — the summary is still valid, since it comes from the trades themselves.
     """
-    trades = list(trades or [])
+    # Yahoo's closes are split-adjusted; restate pre-split fills the same
+    # way or they float far off the line (see services/trade_picture.py).
+    from services.trade_picture import fetch_splits, split_adjust_trades, split_label
+    splits = fetch_splits(ticker.upper())
+    trades = split_adjust_trades(ticker, list(trades or []), splits)
     summary = _summarize(trades)
 
     trade_dates = [d for d in (_parse_date(t.get("trade_date")) for t in trades) if d]
@@ -196,6 +207,17 @@ def build_trade_picture(
         trace = _marker_trace(trades, action)
         if trace is not None:
             fig.add_trace(trace)
+
+    lo, hi = hist.index.min().date(), hist.index.max().date()
+    for d, ratio in splits:
+        if lo <= d <= hi:
+            fig.add_vline(
+                x=datetime.combine(d, datetime.min.time()).timestamp() * 1000,
+                line=dict(color="#fbbf24", width=1, dash="dash"),
+                annotation_text=f"{split_label(ratio)} split",
+                annotation_position="top right",
+                annotation_font=dict(color="#fbbf24", size=11),
+            )
 
     # Reference lines for the averages the caller shows as metrics.
     if summary["avg_buy_price"] > 0:

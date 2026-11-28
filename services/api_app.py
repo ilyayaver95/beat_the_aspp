@@ -1045,69 +1045,210 @@ def history_report(entry_id: int = Query(...), _: int = UserId) -> HTMLResponse:
     return HTMLResponse(content=data["report_html"])
 
 
+# Where a user gets a key for each provider — the "Get a key" link.
+KEY_URLS = {
+    "groq": "https://console.groq.com/keys",
+    "gemini": "https://aistudio.google.com/apikey",
+    "api": "https://console.anthropic.com/settings/keys",
+}
+KEY_FIELDS = {"groq": "groq_key", "gemini": "gemini_key", "api": "anthropic_key"}
+
+
+def _server_key(provider: str) -> str:
+    if provider == "gemini":
+        return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+    return os.environ.get(
+        {"groq": "GROQ_API_KEY", "api": "ANTHROPIC_API_KEY"}[provider], ""
+    )
+
+
 @router.get("/models")
 def models(user_id: int = UserId) -> dict:
     """
-    Providers, their models, and whether each is actually usable.
+    Providers, their models, and whether each model can be used right now.
 
     Returned as a list rather than a fixed set so the UI renders whatever
-    exists instead of hardcoding buttons — adding a provider here is the
-    only change needed to surface it.
+    exists instead of hardcoding buttons — adding a provider to
+    services/model_catalog.py is the only change needed to surface it.
+
+    Each model carries a status (available / deprecated / unavailable /
+    unknown / nokey) from a live, cached check against the provider with
+    the key a run would actually use — the user's own, else the server's.
 
     Ollama is absent on purpose: it talks to localhost:11434, which does
     not exist on a serverless host. It stays a local-only option.
     """
+    import cost_tracker
+    from services import model_catalog as mc
+
     keys = auth_db.get_api_keys(user_id)
-    providers = [
-        {
-            "id": "groq",
-            "label": "Groq",
-            "note": "free tier",
-            "models": [
-                "llama-3.3-70b-versatile",
-                "llama-3.1-8b-instant",
-                "openai/gpt-oss-120b",
-                "moonshotai/kimi-k2-instruct",
-            ],
-            "user_key": bool(keys["groq_key"]),
-            "server_key": bool(os.environ.get("GROQ_API_KEY")),
-        },
-        {
-            "id": "gemini",
-            "label": "Gemini",
-            "note": "free tier",
-            "models": [
-                "gemini-2.5-flash",
-                "gemini-2.5-pro",
-                "gemini-2.0-flash",
-            ],
-            "user_key": bool(keys["gemini_key"]),
-            "server_key": bool(
-                os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-            ),
-        },
-        {
-            "id": "api",
-            "label": "Claude",
-            "note": "paid",
-            "models": ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"],
-            "user_key": bool(keys["anthropic_key"]),
-            "server_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
-        },
-    ]
+    effective = {
+        p: keys[KEY_FIELDS[p]] or _server_key(p) for p in ("groq", "gemini", "api")
+    }
+    statuses = mc.statuses_for(effective)
+
+    meta = {
+        "groq": ("Groq", "free tier"),
+        "gemini": ("Gemini", "free tier"),
+        "api": ("Claude", "paid"),
+    }
+    providers = []
+    for pid, (label, note) in meta.items():
+        st_ = statuses[pid]
+        providers.append({
+            "id": pid,
+            "label": label,
+            "note": note,
+            "models": [m["id"] for m in st_["models"]],
+            "model_status": st_["models"],
+            "key_state": st_["key_state"],
+            "key_error": st_["error"].removeprefix("rejected: "),
+            "key_url": KEY_URLS[pid],
+            "key_hint": _mask(keys[KEY_FIELDS[pid]]),
+            "user_key": bool(keys[KEY_FIELDS[pid]]),
+            "server_key": bool(_server_key(pid)),
+            "paid": pid == "api",
+        })
+    # Only the paid provider has money to run out of.
+    providers[-1]["balance"] = cost_tracker.balance_left(user_id)
+
     local = auth_db.get_local_llm(user_id)
+    local_url = local["base_url"] or os.environ.get("LOCAL_LLM_BASE_URL") or ""
+    # Ask the server what it actually serves instead of showing only the
+    # one name saved on the Account page. An app that downloads models
+    # (Bionic, LM Studio) gains and loses them as the user pulls them,
+    # and a hand-typed id has to match the server's spelling exactly.
+    # The timeout is short because this runs on every page load; an
+    # endpoint that is off costs a moment and falls back to the saved
+    # name rather than emptying the picker.
+    discovered: list[str] = []
+    local_err = ""
+    if local_url:
+        from llm_client import probe_local_models
+        discovered, local_err = probe_local_models(local_url, timeout=2.5)
+    saved = local["model"]
+    local_models = ([saved] if saved else []) + [m for m in discovered if m != saved]
+
+    def _local_status(m: str) -> dict:
+        if not local_url:
+            return {"id": m, "status": "nokey", "detail": "Set an endpoint first",
+                    "replacement": None}
+        if local_err:
+            return {"id": m, "status": "unknown", "detail": local_err,
+                    "replacement": None}
+        if m in discovered:
+            return {"id": m, "status": "available", "detail": "Loaded on your server",
+                    "replacement": None}
+        return {"id": m, "status": "unavailable",
+                "detail": "Your server is not serving this model", "replacement": None}
+
     providers.append({
         "id": "local",
         "label": "Local",
-        "note": local["model"] or "self-hosted",
-        "models": [local["model"]] if local["model"] else [],
+        "note": saved or (f"{len(discovered)} models" if discovered else "self-hosted"),
+        "models": local_models,
+        "model_status": [_local_status(m) for m in local_models],
+        "key_state": "ok" if local_url and not local_err else (
+            "unchecked" if local_url else "missing"),
+        "key_error": local_err,
+        "key_url": "",
+        "key_hint": "",
         "user_key": bool(local["base_url"]),
         "server_key": bool(os.environ.get("LOCAL_LLM_BASE_URL")),
+        "paid": False,
     })
 
     for p in providers:
-        p["available"] = p["user_key"] or p["server_key"]
+        p["available"] = (p["user_key"] or p["server_key"]) and p["key_state"] != "rejected"
     return {"providers": providers}
+
+
+class KeyIn(BaseModel):
+    provider: str
+    key: str = ""
+
+
+@router.post("/provider-key")
+def save_provider_key(body: KeyIn, user_id: int = UserId) -> dict:
+    """
+    Check a key against the provider, then save it — or remove it.
+
+    Checking first means a typo is reported where it was typed, instead
+    of surfacing later as a failed analysis. The check lists the
+    provider's models, which costs no tokens. An empty key removes the
+    stored one, falling back to the server's key if there is one.
+    """
+    from services import model_catalog as mc
+
+    if body.provider not in KEY_FIELDS:
+        raise HTTPException(400, f"Unknown provider '{body.provider}'.")
+    key = body.key.strip()
+    field = KEY_FIELDS[body.provider]
+    current = auth_db.get_api_keys(user_id)
+
+    if key:
+        mc.forget(body.provider, key)
+        live, err = mc.live_models(body.provider, key)
+        if err.startswith("rejected:"):
+            raise HTTPException(400, err.removeprefix("rejected: ") +
+                                " Check that you copied the whole key.")
+        if live is None:
+            raise HTTPException(502, err or "Could not reach the provider to check the key.")
+    if current[field]:
+        mc.forget(body.provider, current[field])
+
+    try:
+        auth_db.set_api_keys(user_id, **{**current, field: key})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return models(user_id)
+
+
+class BalanceIn(BaseModel):
+    amount: float | None = None
+
+
+@router.put("/anthropic-balance")
+def put_anthropic_balance(body: BalanceIn, user_id: int = UserId) -> dict:
+    """Record the Claude console balance as of now; null clears it."""
+    import cost_tracker
+
+    try:
+        auth_db.set_anthropic_balance(user_id, body.amount)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"balance": cost_tracker.balance_left(user_id)}
+
+
+@router.get("/local-models")
+def local_models(base_url: str = Query(""), user_id: int = UserId) -> dict:
+    """
+    What the user's self-hosted server currently offers.
+
+    Takes an optional base_url so the Account page can probe an endpoint
+    that has been typed but not yet saved — otherwise the user has to
+    save a guess before finding out whether it works.
+
+    Same caveat as /analyze: this fetch happens ON THE SERVER, so on an
+    open-registration deployment it reaches whatever the server reaches.
+    The scheme check mirrors auth_db; a hardened deployment should also
+    block private ranges.
+    """
+    url = (
+        (base_url or "").strip()
+        or auth_db.get_local_llm(user_id)["base_url"]
+        or os.environ.get("LOCAL_LLM_BASE_URL")
+        or ""
+    ).rstrip("/")
+    if not url:
+        return {"base_url": "", "models": [], "error":
+                "No endpoint set. Add one, e.g. http://localhost:1234/v1"}
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(400, "The endpoint must start with http:// or https://")
+
+    from llm_client import probe_local_models
+    models, error = probe_local_models(url)
+    return {"base_url": url, "models": models, "error": error}
 
 
 # ── Live quote ────────────────────────────────────────────────────
